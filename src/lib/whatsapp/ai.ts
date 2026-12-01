@@ -357,6 +357,18 @@ interface ToolExecCtx {
 }
 
 // ── Validação de formato (Guia §8.2) ──
+// Tabela regional de frete (sem Melhor Envio). Usada por calcular_frete E criar_pedido,
+// pra o pedido gravar o mesmo valor que a Caroline informou ao cliente.
+function estimarFrete(cepRaw: string): { frete: number; prazo: string } | null {
+  const cep = cepRaw.replace(/\D/g, "");
+  if (cep.length !== 8) return null;
+  const prefix = Number(cep.slice(0, 2));
+  if (prefix >= 50 && prefix <= 56) return { frete: 0, prazo: "1 dia útil" }; // PE e adjacentes
+  if (prefix >= 40 && prefix <= 65) return { frete: 1500, prazo: "3–5 dias úteis" }; // Nordeste
+  if ((prefix >= 1 && prefix <= 39) || (prefix >= 80 && prefix <= 99)) return { frete: 2500, prazo: "5–8 dias úteis" }; // Sul/Sudeste
+  return { frete: 3000, prazo: "7–12 dias úteis" }; // Norte/Centro-Oeste
+}
+
 // Validadores leves usados na tool criar_pedido para evitar gravar dados malformados.
 // Mantidos locais ao ai.ts para não tocar em outros módulos; espelham a lógica de
 // src/lib/validation.ts (cujos validadores não são exportados).
@@ -543,19 +555,9 @@ async function executeTool(
 
       case "calcular_frete": {
         const cep = String(args.cep ?? "").replace(/\D/g, "");
-        if (!cep || cep.length < 8) return { erro: "CEP inválido. Por favor, confirme o CEP." };
-        // Fallback regional (sem Melhor Envio configurado)
-        const prefix = Number(cep.slice(0, 2));
-        let frete: number;
-        let prazo: string;
-        // PE e adjacentes
-        if (prefix >= 50 && prefix <= 56) { frete = 0; prazo = "1 dia útil"; }
-        // Nordeste
-        else if ((prefix >= 40 && prefix <= 65)) { frete = 1500; prazo = "3–5 dias úteis"; }
-        // Sul/Sudeste
-        else if (prefix >= 1 && prefix <= 39 || prefix >= 80 && prefix <= 99) { frete = 2500; prazo = "5–8 dias úteis"; }
-        // Norte/Centro-Oeste
-        else { frete = 3000; prazo = "7–12 dias úteis"; }
+        const est = estimarFrete(cep);
+        if (!est) return { erro: "CEP inválido. Por favor, confirme o CEP." };
+        const { frete, prazo } = est;
         return {
           cep,
           frete_centavos: frete,
@@ -603,7 +605,8 @@ async function executeTool(
         }
 
         const tipoEntrega = String(args.tipo_entrega ?? "entrega");
-        const frete = tipoEntrega === "retirada" ? 0 : 0; // frete a calcular depois
+        // Mesmo valor que calcular_frete informou ao cliente (tabela regional).
+        const frete = tipoEntrega === "retirada" ? 0 : (estimarFrete(String(dados.cep ?? ""))?.frete ?? 0);
         const total = subtotal - desconto + frete;
         // Contato desta conversa; telefone cai para o da conversa quando o modelo não preenche.
         const telefone = dados.telefone || tctx.contactPhone || null;
