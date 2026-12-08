@@ -19,7 +19,7 @@ interface Fragrance {
   confirmada: boolean;
 }
 
-const CATEGORIAS = ["Todas", "Home Spray", "Difusor", "Vela", "Refil", "Essência", "Sabonete", "Kit/Atacado", "Bem-estar", "Personalizado", "Afetos"];
+const CATEGORIAS = ["Todas", "Home Spray", "Difusor", "Vela", "Mini Vela", "Refil", "Essência", "Sabonete", "Kit/Presente", "Atacado", "Máquina de Aromatização", "Bem-estar", "Personalizado", "Acessório"];
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 
 function fotoUrl(filename: string | null): string | null {

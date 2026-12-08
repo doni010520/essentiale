@@ -158,7 +158,7 @@ const TOOL_SCHEMAS = [
       type: "object" as const,
       properties: {
         nome: { type: "string", description: "Parte do nome do produto (busca parcial, ex: 'difusor felicità')" },
-        categoria: { type: "string", description: "Categoria: 'Home Spray', 'Difusor', 'Vela', 'Refil', 'Essência', 'Sabonete', 'Kit/Atacado', 'Bem-estar', 'Personalizado', 'Afetos'" },
+        categoria: { type: "string", description: "Categoria: 'Home Spray', 'Difusor', 'Vela', 'Mini Vela', 'Refil', 'Essência', 'Sabonete', 'Kit/Presente', 'Atacado', 'Máquina de Aromatização', 'Bem-estar', 'Personalizado', 'Acessório'" },
         slug: { type: "string", description: "Slug exato do produto" },
       },
     },

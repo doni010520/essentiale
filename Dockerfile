@@ -13,8 +13,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # URL e anon key do Supabase têm DEFAULT aqui (são públicas por design) para o build
 # ser self-contained no EasyPanel — sem precisar configurar build args. Para trocar de
 # projeto Supabase, sobrescreva via --build-arg ou edite os defaults abaixo.
-ARG NEXT_PUBLIC_SUPABASE_URL=https://zbwztbekgqivplrpdoxl.supabase.co
-ARG NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpid3p0YmVrZ3FpdnBscnBkb3hsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE5NTk5NzcsImV4cCI6MjA5NzUzNTk3N30.RZuWH0SxpAAoMao7bScawY8bYiVKT0fnc2TbLHVoxpM
+ARG NEXT_PUBLIC_SUPABASE_URL=https://rhfxwjdxiquzfpwsbmcj.supabase.co
+ARG NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJoZnh3amR4aXF1emZwd3NibWNqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MzI4MjIsImV4cCI6MjExMjMwODgyMn0.dbFRPA0ZEGnu4arF1ObYbYajxKilKJRiNRvUY-A-dBY
 ARG NEXT_PUBLIC_META_APP_ID
 ARG NEXT_PUBLIC_META_CONFIG_ID
 ARG NEXT_PUBLIC_META_GRAPH_VERSION

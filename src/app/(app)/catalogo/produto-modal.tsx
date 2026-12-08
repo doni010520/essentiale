@@ -32,9 +32,9 @@ interface Props {
 }
 
 const CATEGORIAS = [
-  "Home Spray", "Difusor", "Vela", "Refil",
-  "Essência", "Sabonete", "Kit/Atacado", "Bem-estar",
-  "Personalizado", "Afetos",
+  "Home Spray", "Difusor", "Vela", "Mini Vela", "Refil",
+  "Essência", "Sabonete", "Kit/Presente", "Atacado",
+  "Máquina de Aromatização", "Bem-estar", "Personalizado", "Acessório",
 ];
 
 function slugify(str: string): string {
