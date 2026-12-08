@@ -331,6 +331,29 @@ export async function persistInbound(messages: InboundMessage[]) {
       .update({ last_message_at: new Date().toISOString(), inactivity_warned_at: null })
       .eq("id", conversationId);
 
+    // Equipe respondeu pelo CELULAR da loja (fromMe que não saiu da plataforma):
+    // humano assumiu → a IA para nesta conversa, igual ao botão "Assumir".
+    // Ignora o que chega até 15s depois da última msg do cliente: é a saudação/ausência
+    // automática do WhatsApp Business, que o celular dispara sozinho.
+    if (fromMe && !isGroup && !msg.sentByApi && convAiEnabled) {
+      const { data: lastIn } = await db
+        .from("messages")
+        .select("created_at")
+        .eq("conversation_id", conversationId)
+        .eq("direction", "in")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const lastInMs = lastIn?.created_at ? new Date(lastIn.created_at as string).getTime() : 0;
+      // Sem msg do cliente ainda: a saudação pode chegar antes da própria msg dele (corrida de webhooks).
+      const isAutoReply = lastInMs === 0 || Date.now() - lastInMs < 15_000;
+      if (!isAutoReply) {
+        await db.from("conversations").update({ ai_enabled: false, status: "open" }).eq("id", conversationId);
+        convAiEnabled = false;
+        convStatus = "open";
+      }
+    }
+
     // ====== CSAT: captura nota se aguardando satisfação ======
     if (!fromMe && !isGroup && existing?.status === "closed") {
       const { data: awaitingConv } = await db

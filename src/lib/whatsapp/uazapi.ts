@@ -456,6 +456,7 @@ export function parseUazapiWebhook(payload: any): InboundMessage[] {
         from: group ? groupId(m) : contactNumber(m),
         isGroup: group,
         fromMe: !!m?.fromMe,
+        sentByApi: !!m?.wasSentByApi,
         authorName: group ? authorName(m) : undefined,
         authorPhone: group ? authorPhone(m) : undefined,
         authorLid: group ? String(m?.sender ?? "").replace(/@.*/, "") || undefined : undefined,

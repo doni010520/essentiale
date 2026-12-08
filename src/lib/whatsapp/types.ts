@@ -101,6 +101,7 @@ export interface InboundMessage {
   replyTo?: { externalId?: string; excerpt?: string; author?: string }; // msg citada
   buttonId?: string; // id do botão interativo clicado (ex.: "menu:humano", "quero:<slug>")
   fromMe?: boolean; // mensagem enviada pelo próprio número (eco do celular) → direção "out"
+  sentByApi?: boolean; // fromMe disparado pela própria plataforma (IA/painel), não pelo celular
   chatPhoto?: string; // foto do contato/grupo (vem no objeto chat do webhook)
   chatName?: string; // nome do contato/grupo (vem no objeto chat do webhook)
 }
