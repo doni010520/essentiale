@@ -6,6 +6,7 @@ import { rehostImageUrl } from "./avatar";
 import { runChatbot } from "./chatbot";
 import { getProvider } from "./index";
 import { logEvent } from "@/lib/log";
+import { getAiAgent, isAiAllowed } from "./ai";
 
 // Cache de participantes por grupo (5 min) para resolver menções sem bater toda hora.
 const groupPartsCache = new Map<string, { at: number; parts: { phone: string; lid: string }[] }>();
@@ -517,7 +518,14 @@ export async function persistInbound(messages: InboundMessage[]) {
     // ====== MENU DE ENTRADA: IA (Caroline) ou atendente humano ======
     // No 1º contato oferecemos a escolha. Se o cliente escolher humano, vai pra fila
     // com uma mensagem que JÁ define a expectativa de tempo (tira a ansiedade).
+    // Rollout por allowlist: número fora da lista não vê NADA da Caroline (nem o menu);
+    // a conversa só fica registrada para a equipe atender.
+    let iaLiberada = true;
     if (!fromMe && !isGroup) {
+      const ag = await getAiAgent(db, org, channel.id);
+      if (ag?.restrictToAllowlist && !(await isAiAllowed(db, org, msg.from))) iaLiberada = false;
+    }
+    if (!fromMe && !isGroup && iaLiberada) {
       if (msg.buttonId === "menu:humano") {
         await db.from("conversations").update({ status: "queued", ai_enabled: false }).eq("id", conversationId);
         const espera = "Combinado! Já te coloquei na fila 🌷 Nosso time costuma responder em até 30 minutos — logo alguém te chama por aqui.";
@@ -568,7 +576,7 @@ export async function persistInbound(messages: InboundMessage[]) {
 
     // Chatbot: roda só em mensagens recebidas (não nos ecos do próprio número) e
     // apenas quando a automação está dentro do horário configurado.
-    if (automationActive && !isGroup && !fromMe && convAiEnabled && (convStatus === "bot" || isNew)) {
+    if (automationActive && iaLiberada && !isGroup && !fromMe && convAiEnabled && (convStatus === "bot" || isNew)) {
       // "Digitando…" (e marca como lida na oficial) já no começo, pra humanizar a espera
       // do debounce + geração da resposta. Best-effort, nunca bloqueia o fluxo.
       const typer = getProvider(channel as Channel);
