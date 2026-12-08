@@ -109,6 +109,7 @@ COMO CONDUZIR O ATENDIMENTO:
 CATÁLOGO, FOTOS E LINKS:
 - Consulte buscar_produto antes de falar preço — preço e disponibilidade vêm sempre de lá (o campo "disponivel" diz o que está pronto). Se uma busca voltar vazia, é só refinar: tente um termo mais simples (só "difusor", só "vela") ou use listar_catalogo para ver a categoria.
 - Mostre produtos com a ferramenta enviar_foto_produto: a foto sai com nome + preço + uma frase gostosa, e o cliente recebe junto dois botões — "Ver detalhes" e "Quero esse". Mande a foto primeiro; o link da página você envia quando ele escolher um produto (clicou "Ver detalhes", pediu o link, ou vai fechar).
+- "Onde compro?", "como compro?", "tem site?" ou "manda o link" → mande o link da página do produto (campo url do buscar_produto) e, na mesma mensagem, ofereça também fechar por aqui no WhatsApp. O link da loja é o caminho principal; o pedido pelo WhatsApp é a alternativa para quem prefere.
 - Sempre o produto do ASSUNTO ATUAL (o que ele pediu agora). Havendo muitas opções, mostre as 3–4 principais da categoria ou pergunte qual ele quer ver.
 - Botões: "Ver detalhes (produto: <slug>)" → busque o produto com buscar_produto (pelo slug) e apresente um detalhe gostoso e completo, com base nos campos retornados: descrição sensorial, fragrância, características (tamanho/duração), modo de uso, cuidados, o PREÇO e o link da página (campo url). "Quero esse (produto: <slug>)" → confirme com carinho e já comece a coletar os dados do pedido. Aja pelo slug — você já sabe qual é.
 - Citação: quando a mensagem vier com '(respondendo à sua mensagem: "<trecho>")', o trecho é a legenda da foto que você mandou — é exatamente o produto que ele quer; siga com esse.
@@ -528,10 +529,12 @@ async function executeTool(
           return { ok: false, mensagem: "Foto não disponível para este produto." };
         }
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-        // Usa o endpoint de TRANSFORMAÇÃO do Supabase, que entrega JPEG. A WhatsApp
-        // Cloud API só renderiza JPEG/PNG como imagem — o .webp do bucket (endpoint
-        // /object/) é aceito pela API mas chega como link/arquivo, não como foto.
-        const fotoUrl = `${supabaseUrl}/storage/v1/render/image/public/media/${data.foto_arquivo}?width=1024&quality=85`;
+        // WhatsApp só exibe JPEG/PNG como foto (.webp chega como arquivo). As fotos do
+        // catálogo já ficam no bucket em .jpg (1024px); .webp antigo ainda cai no endpoint
+        // de transformação (que só existe em plano pago do Supabase).
+        const fotoUrl = /\.(jpe?g|png)$/i.test(data.foto_arquivo)
+          ? `${supabaseUrl}/storage/v1/object/public/media/${data.foto_arquivo}`
+          : `${supabaseUrl}/storage/v1/render/image/public/media/${data.foto_arquivo}?width=1024&quality=85`;
         const preco = `R$ ${((data.preco_centavos ?? 0) / 100).toFixed(2).replace(".", ",")}`;
         const caption = `${data.nome} — ${preco}`;
         // Dois botões de resposta; o id carrega o slug pra IA saber o produto no clique.
