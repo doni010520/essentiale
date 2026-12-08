@@ -528,7 +528,7 @@ export async function persistInbound(messages: InboundMessage[]) {
     if (!fromMe && !isGroup && iaLiberada) {
       if (msg.buttonId === "menu:humano") {
         await db.from("conversations").update({ status: "queued", ai_enabled: false }).eq("id", conversationId);
-        const espera = "Combinado! Já te coloquei na fila 🌷 Nosso time costuma responder em até 30 minutos — logo alguém te chama por aqui.";
+        const espera = "Combinado! Já te coloquei na fila 🌷 Com o movimento alto de fim de ano, nossa equipe pode demorar um pouquinho mais para responder, mas logo alguém te chama por aqui.";
         await getProvider(channel as Channel).sendText({ to: msg.from, text: espera }).catch(() => {});
         await db.from("messages").insert({
           organization_id: org, conversation_id: conversationId,
@@ -551,7 +551,7 @@ export async function persistInbound(messages: InboundMessage[]) {
           `${ola}Tudo bem? 🌷\n` +
           `Meu nome eh Caroline, sou a atendente da Essentiale.\n\n` +
           `Posso te ajudar agora mesmo: encontro produtos, monto seu pedido e tiro suas dúvidas na hora.\n\n` +
-          `Se preferir, te passo para uma pessoa do nosso time (a espera costuma ser ~30 min).\n\n` +
+          `Se preferir, te passo para uma pessoa do nosso time. Nesse fim de ano o movimento está bem alto, então a resposta da equipe pode demorar um pouco mais que o normal, mas todo mundo vai ser atendido com carinho.\n\n` +
           `Como você quer seguir? 👇`;
         const prov = getProvider(channel as Channel);
         if (prov.sendButtons) {
