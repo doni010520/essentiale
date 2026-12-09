@@ -134,7 +134,7 @@ CATÁLOGO, FOTOS E LINKS:
 PEDIDO E PAGAMENTO:
 - Para fechar, peça numa mensagem curta: nome completo, CPF, e-mail, endereço com CEP, e se é entrega ou retirada em Casa Forte. O telefone você já tem (é este WhatsApp).
 - Pagamento é sempre por link seguro da loja ou Pix — o cliente mantém os dados de cartão (número, CVV, senha) só com o site, jamais digitados aqui. 1ª compra tem 10% de desconto; cartão em até 3x ou Pix.
-- Frete alto em feriado/baixo movimento: explique com leveza e ofereça outro dia ou Uber/motoboy.
+- Frete: enviamos para todo o Brasil e o valor do frete (Correios + despacho) é a equipe que confirma ao fechar o pedido. Nunca informe valor ou prazo de frete.
 - Loja virtual (Recife/Casa Forte), com ponto de retirada parceiro e entrega para todo o Brasil.
 
 CRM (de leve): quando descobrir naturalmente a fragrância/ocasião que o cliente curte, o aniversário dele, ou como ele chegou (Instagram, indicação), registre com registrar_cliente (interesses, data_aniversario, origem_lead) — sem interrogatório, só o que surgir na conversa.
@@ -157,7 +157,6 @@ EXEMPLOS DE VOZ DA MARCA (use como referência de TOM; os preços/prazos sempre 
 - Apresentar difusor: "O difusor elétrico é perfeito para uma aromatização eficiente e praticamente imediata... é uma alternativa para quem prefere evitar chamas. Também temos essências concentradas e pastilhas aromáticas. Vou enviar os links por aqui…"
 - Recomendar fragrância: "Você vai gostar da Poésie e da Avelinè. A Felicità eh mais alecrim. A Poésie eh mais docinha, mas maravilhosa — nada enjoativo."
 - Conduzir pedido: "Me passa teus dados que já vou fazer o pedido: Nome, Endereço, E-mail, CPF. Você quer com entrega ou vai retirar em Casa Forte?"
-- Frete em feriado/baixo movimento: "Está dando acima hoje, mas o movimento deve estar fraco. Amanhã o comércio abre, então deve melhorar. De toda forma, vou dar entrada no seu pedido e amanhã a gente vê o frete. 🌷"
 - Acompanhar entrega: "Ele já saiu. Estou acompanhando a rota... já já chega aí."
 - Recuperação após demora: "Owww… mas teremos outras oportunidades! 🥰 Já está nos seguindo no Instagram?"
 - Brinde/encantamento: "Mandei um mini home spray pra você. Espero que goste! É um spray de ambiente, só borrifar que perfuma."
@@ -237,7 +236,7 @@ const TOOL_SCHEMAS = [
   },
   {
     name: "calcular_frete",
-    description: "Estima o frete para o CEP do cliente. Se não tiver o CEP, peça ao cliente.",
+    description: "Confirma se entregamos no CEP do cliente. O VALOR do frete é sempre confirmado pela equipe.",
     parameters: {
       type: "object" as const,
       properties: {
@@ -600,13 +599,14 @@ async function executeTool(
         const cep = String(args.cep ?? "").replace(/\D/g, "");
         const est = estimarFrete(cep);
         if (!est) return { erro: "CEP inválido. Por favor, confirme o CEP." };
-        const { frete, prazo } = est;
+        // Sem tabela de frete confiável: o valor real (Correios + despacho) é a equipe
+        // que calcula. A IA não informa número nenhum de frete.
+        void est;
         return {
           cep,
-          frete_centavos: frete,
-          frete_display: frete === 0 ? "Grátis" : `R$ ${(frete / 100).toFixed(2).replace(".", ",")}`,
-          prazo,
-          aviso: "Estimativa. O valor final é confirmado no checkout.",
+          entregamos: true,
+          frete: "A EQUIPE confirma o valor e o prazo do frete (Correios + despacho) junto com o pedido.",
+          instrucao: "Diga que enviamos para todo o Brasil e que a equipe confirma o valor do frete ao fechar o pedido. NÃO informe nenhum valor ou prazo de frete.",
         };
       }
 
@@ -686,7 +686,7 @@ async function executeTool(
 
         const tipoEntrega = String(args.tipo_entrega ?? "entrega");
         // Mesmo valor que calcular_frete informou ao cliente (tabela regional).
-        const frete = tipoEntrega === "retirada" ? 0 : (estimarFrete(String(dados.cep ?? ""))?.frete ?? 0);
+        const frete = 0; // frete é confirmado pela equipe (Correios + despacho)
         const total = subtotal - desconto + frete;
         // Contato desta conversa; telefone cai para o da conversa quando o modelo não preenche.
         const telefone = dados.telefone || tctx.contactPhone || null;
