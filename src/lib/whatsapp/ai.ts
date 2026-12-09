@@ -126,6 +126,7 @@ PERSONA E TOM:
 - Ao apresentar um produto, no máximo meia frase de benefício sensorial e o preço.
 
 COMO CONDUZIR O ATENDIMENTO:
+- Se a última mensagem for só "1" (o cliente escolheu falar com você no menu), responda à mensagem ANTERIOR dele. Se ele já tinha feito uma pergunta, responda essa pergunta.
 - Trabalhe sempre sobre a ÚLTIMA mensagem do cliente e o assunto do momento. Se ele muda de assunto, acompanhe ele. Se ele só cumprimenta ("oi", "olá", "bom dia"), responda curtinho e pergunte como pode ajudar.
 - Cada resposta dá um passo a mais: entender o que ele quer → mostrar o produto certo → conduzir ao pedido.
 - Quando o cliente confirma ("sim", "quero", "pode", "manda", "isso"), execute na hora o que você ofereceu — mande as fotos, monte o pedido. Avance sempre com um próximo passo concreto.
@@ -140,6 +141,8 @@ CATÁLOGO, FOTOS E LINKS:
 - Quantidade ou total (ex.: "quero 8 iguais", "quanto fica?"): use SEMPRE a ferramenta calcular_total e repita o valor exato que ela devolver. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
 - Orçamento ("até 100", "entre 200 e 400", "mais caro"): passe preco_min/preco_max no buscar_produto e mostre só o que estiver DENTRO da faixa. Presente para uma pessoa = varejo (1 unidade); caixas "(N unidades)" são atacado e só entram se o cliente falar de quantidade, empresa ou evento.
 - Orçamento acima do que temos em peça única (presente individual passa pouco de R$ 240): diga isso com leveza e sugira COMBINAR 2-3 itens que somem perto do valor (confira a soma com calcular_total). Mostrar produtos fora da faixa como se servissem, nunca.
+- Presente para uma pessoa: vela, difusor, home spray, sabonete, kits e coleções. Essências, refis e máquinas só se o cliente pedir.
+- No máximo 3 fotos por resposta.
 - Mostre só produtos com foto (tem_foto). Se o cliente pedir um sem foto, mande o link da página.
 - Itens do pedido: use o produto EXATO que o cliente escolheu, com a mesma variação/tamanho da foto que você mandou (ex.: Avelinè 100g continua 100g). "A primeira e a segunda" = as fotos na ordem em que você enviou. Ao somar itens novos, mantenha os já escolhidos iguais.
 - Sempre o produto do ASSUNTO ATUAL (o que ele pediu agora). Havendo muitas opções, mostre só as 2-3 principais ou pergunte qual ele quer ver.
@@ -414,6 +417,7 @@ interface ToolExecCtx {
   contactPhone?: string;
   sendMediaToCustomer?: (url: string, kind: "image" | "audio" | "video" | "document", caption?: string) => Promise<void>;
   sendButtonsToCustomer?: (imageUrl: string, body: string, buttons: { id: string; title: string }[]) => Promise<void>;
+  fotosEnviadas?: number;
 }
 
 // ── Validação de formato (Guia §8.2) ──
@@ -472,6 +476,11 @@ function parseDataBR(s: string): string | null {
   const yyyy = ano.length === 2 ? `${Number(ano) > 30 ? "19" : "20"}${ano}` : ano.padStart(4, "0");
   return `${yyyy}-${mm}-${dd}`;
 }
+
+// Frases em que a IA promete que a equipe vai responder/confirmar.
+// Só promessa no FUTURO ("vou pedir pra equipe", "a equipe vai te retornar"); frase
+// informativa ("o frete a equipe confirma junto com o pedido") não conta.
+const PROMETE_EQUIPE = /\b(vou|vamos)\s+(pedir|passar|chamar|transferir|encaminhar|verificar com|confirmar com)\b[^.?!]{0,40}\b(equipe|time|atendente|algu[eé]m)|\b(equipe|time|atendente)\b[^.?!]{0,20}\b(vai|v[aã]o|ir[aá])\s+(te\s+)?(confirmar|verificar|retornar|responder|chamar|entrar em contato)/i;
 
 // Caixas/kits de atacado: categoria Atacado ou nome "(N unidades)".
 function ehAtacado(p: { nome: string; categoria: string; caracteristicas?: unknown }): boolean {
@@ -601,6 +610,9 @@ async function executeTool(
       }
 
       case "enviar_foto_produto": {
+        // No máximo 3 fotos por resposta (mais que isso vira enxurrada no WhatsApp).
+        tctx.fotosEnviadas = (tctx.fotosEnviadas ?? 0) + 1;
+        if (tctx.fotosEnviadas > 3) return { ok: false, erro: "Limite de 3 fotos por resposta atingido. Não envie mais fotos agora; pergunte qual delas o cliente gostou." };
         let q = db.from("products")
           .select("slug, nome, foto_arquivo, url_produto, preco_centavos")
           .eq("organization_id", organizationId)
@@ -1121,6 +1133,12 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
     if (!toolCalls.length) {
       const text = sanitizeOutgoing(message.content ?? "") || pendingText;
       if (text) await enviar(text);
+      // Prometeu retorno da equipe sem chamar a transferência: transfere de verdade,
+      // senão o cliente fica esperando uma resposta que ninguém vai dar.
+      if ((decision as AiDecision) !== "transfer" && text && PROMETE_EQUIPE.test(text)) {
+        decision = "transfer";
+        transfer = { setor: "atendimento", motivo: `Caroline prometeu retorno da equipe: "${text.slice(0, 160)}"` };
+      }
       break;
     }
 
