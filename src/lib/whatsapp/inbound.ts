@@ -228,7 +228,7 @@ export async function persistInbound(messages: InboundMessage[]) {
     const cmd = (msg.body ?? "").trim().toLowerCase();
     if (!fromMe && !isGroup && contact && (cmd === "#zerar" || cmd === "#reset") && (await isAiAllowed(db, org, msg.from))) {
       const { data: convs } = await db.from("conversations").select("id").eq("contact_id", contact.id);
-      const ids = (convs ?? []).map((c) => c.id as string);
+      const ids = ((convs ?? []) as { id: string }[]).map((c) => c.id);
       if (ids.length) {
         await db.from("orders").update({ conversation_id: null }).in("conversation_id", ids);
         await db.from("messages").delete().in("conversation_id", ids);
