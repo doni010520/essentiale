@@ -223,6 +223,23 @@ export async function persistInbound(messages: InboundMessage[]) {
       ? isWithinSchedule((automation as { schedule?: unknown }).schedule, tzOffset)
       : false;
 
+    // Comando de TESTE: número da lista de teste manda "#zerar" (ou "#reset") e a
+    // conversa dele é apagada; a próxima mensagem chega como cliente novo (menu etc.).
+    const cmd = (msg.body ?? "").trim().toLowerCase();
+    if (!fromMe && !isGroup && contact && (cmd === "#zerar" || cmd === "#reset") && (await isAiAllowed(db, org, msg.from))) {
+      const { data: convs } = await db.from("conversations").select("id").eq("contact_id", contact.id);
+      const ids = (convs ?? []).map((c) => c.id as string);
+      if (ids.length) {
+        await db.from("orders").update({ conversation_id: null }).in("conversation_id", ids);
+        await db.from("messages").delete().in("conversation_id", ids);
+        await db.from("conversations").delete().in("id", ids);
+      }
+      await getProvider(channel as Channel)
+        .sendText({ to: msg.from, text: "Conversa zerada ✅ Pode mandar sua próxima mensagem como cliente novo." })
+        .catch(() => {});
+      continue;
+    }
+
     // Conversa em aberto (reaproveita ou cria)
     let conversationId: string;
     let convStatus = "queued";
