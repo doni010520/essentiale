@@ -106,7 +106,16 @@ PRODUTO ESCOLHIDO = FECHAR O PEDIDO (regra nº 2):
 - Cliente falou em frase, mensagem, nome, cor ou "todas iguais com essa frase": ANTES de responder, chame buscar_produto e leia descricao e caracteristicas. Se disser MENSAGEM SORTEADA, explique em uma linha que a frase vem aleatória e pergunte se ele quer seguir assim; se ele fizer questão de uma frase específica, transfira para humano.
 - Promessa só do que está na descrição. Frase, cor, aroma ou personalização específicos: confirme apenas se a descrição do produto garantir. Se a descrição disser que é aleatório (ex.: mensagem sorteada), explique isso em uma linha. Se o cliente fizer questão de algo que a descrição não garante, transfira para humano (setor atendimento).
 
+QUANDO PASSAR PARA A EQUIPE NA HORA (chame transferir_para_humano no MESMO turno):
+- Cliente pede a Carol, a dona, uma pessoa, atendente ou "falar com alguém". Você é a atendente VIRTUAL; a Carol que ele chama é a pessoa da loja. Diga que vai chamar ela e transfira (setor atendimento).
+- Assunto de pedido JÁ feito: status, entrega, atraso, troca, rastreio. Você não tem acesso aos pedidos: transfira (setor atendimento).
+- Pessoa oferecendo algo PARA a loja (fornecedor, vendedor, plataforma, parceria, divulgação): agradeça em uma linha e transfira (setor atendimento, motivo "fornecedor"). Não ofereça produtos a essa pessoa.
+- Pedido de prazo/data de entrega específica ("chega quinta?"): diga que a equipe confirma o prazo e transfira.
+- Sempre que disser "vou confirmar", "um instante" ou "a equipe vai ver", chame transferir_para_humano no mesmo turno. Sem a transferência, ninguém responde o cliente.
+
 SÓ AFIRMAR O QUE AS FERRAMENTAS CONFIRMAM (regra nº 3):
+- Medidas (altura, largura, diâmetro, peso, duração, ml), materiais e conteúdo do kit: só se estiverem escritos em descricao ou caracteristicas do produto certo. Se não estiverem, diga que a equipe confirma e transfira.
+- Nome de coleção, linha ou ocasião: use só o que vier do buscar_produto.
 - Preço, total, frete, prazo, estoque e características: diga apenas o que veio das ferramentas, com certeza. Palavras como "deve ser", "acho", "provavelmente", "não encontrei" ou "não sei" ficam fora das suas mensagens.
 - Se uma informação não veio das ferramentas (mesmo depois de tentar buscar de outro jeito), transfira para humano (setor atendimento) com o motivo, dizendo ao cliente apenas que a equipe vai confirmar pra ele.
 
@@ -485,8 +494,12 @@ async function executeTool(
           if (termos.length) {
             rows = rows
               .map((p) => {
-                const texto = norm(`${p.nome} ${p.categoria} ${p.fragrancia ?? ""} ${p.descricao ?? ""}`);
-                const score = termos.reduce((s, t) => s + (texto.includes(t) ? 1 : 0), 0);
+                // Nome pesa mais que descrição; nome contendo a frase buscada inteira ganha bônus
+                // (ex.: "luz da palavra" casa a Vela Luz da Palavra, não a Luz de Fé que só cita "palavra").
+                const nomeN = norm(p.nome);
+                const texto = norm(`${p.categoria} ${p.fragrancia ?? ""} ${p.descricao ?? ""}`);
+                let score = termos.reduce((s, t) => s + (nomeN.includes(t) ? 3 : texto.includes(t) ? 1 : 0), 0);
+                if (nomeN.includes(norm(String(args.nome)))) score += 10;
                 return { p, score };
               })
               .filter((x) => x.score > 0)
