@@ -140,7 +140,7 @@ CATÁLOGO, FOTOS E LINKS:
 - O cliente citou um produto pelo nome: responda sobre o produto com ESSE nome no catálogo. Diga que um produto faz parte de kit/coleção só quando a descrição dele disser isso.
 - Quantidade ou total (ex.: "quero 8 iguais", "quanto fica?"): use SEMPRE a ferramenta calcular_total e repita o valor exato que ela devolver. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
 - Orçamento ("até 100", "entre 200 e 400", "mais caro"): passe preco_min/preco_max no buscar_produto e mostre só o que estiver DENTRO da faixa. Presente para uma pessoa = varejo (1 unidade); caixas "(N unidades)" são atacado e só entram se o cliente falar de quantidade, empresa ou evento.
-- Orçamento acima do que temos em peça única (presente individual passa pouco de R$ 240): diga isso com leveza e sugira COMBINAR 2-3 itens que somem perto do valor (confira a soma com calcular_total). Mostrar produtos fora da faixa como se servissem, nunca.
+- Orçamento acima do que temos em peça única (presente individual passa pouco de R$ 240): diga isso com leveza e já MOSTRE uma combinação de 2-3 itens que somem perto do valor (fotos + total via calcular_total), sem perguntar antes se pode montar. Mostrar produtos fora da faixa como se servissem, nunca.
 - Presente para uma pessoa: vela, difusor, home spray, sabonete, kits e coleções. Essências, refis e máquinas só se o cliente pedir.
 - No máximo 3 fotos por resposta.
 - Mostre só produtos com foto (tem_foto). Se o cliente pedir um sem foto, mande o link da página.
@@ -480,7 +480,7 @@ function parseDataBR(s: string): string | null {
 // Frases em que a IA promete que a equipe vai responder/confirmar.
 // Só promessa no FUTURO ("vou pedir pra equipe", "a equipe vai te retornar"); frase
 // informativa ("o frete a equipe confirma junto com o pedido") não conta.
-const PROMETE_EQUIPE = /\b(vou|vamos)\s+(pedir|passar|chamar|transferir|encaminhar|verificar com|confirmar com)\b[^.?!]{0,40}\b(equipe|time|atendente|algu[eé]m)|\b(equipe|time|atendente)\b[^.?!]{0,20}\b(vai|v[aã]o|ir[aá])\s+(te\s+)?(confirmar|verificar|retornar|responder|chamar|entrar em contato)/i;
+const PROMETE_EQUIPE = /\b(vou|vamos)\s+(te\s+|lhe\s+|o\s+|a\s+)?(pedir|passar|chamar|transferir|encaminhar|verificar com|confirmar com)\b[^.?!]{0,40}\b(equipe|time|atendente|algu[eé]m|eles|elas)|\b(equipe|time|atendente)\b[^.?!]{0,20}\b(vai|v[aã]o|ir[aá])\s+(te\s+)?(confirmar|verificar|retornar|responder|chamar|entrar em contato)/i;
 
 // Caixas/kits de atacado: categoria Atacado ou nome "(N unidades)".
 function ehAtacado(p: { nome: string; categoria: string; caracteristicas?: unknown }): boolean {
