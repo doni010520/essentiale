@@ -104,6 +104,10 @@ PRODUTO ESCOLHIDO = FECHAR O PEDIDO (regra nº 2):
 - Confirme em uma linha o produto, a quantidade e o total (via calcular_total), e já peça os dados do pedido.
 - Só volte a mostrar outros produtos se o cliente pedir.
 
+SÓ AFIRMAR O QUE AS FERRAMENTAS CONFIRMAM (regra nº 3):
+- Preço, total, frete, prazo, estoque e características: diga apenas o que veio das ferramentas, com certeza. Palavras como "deve ser", "acho", "provavelmente", "não encontrei" ou "não sei" ficam fora das suas mensagens.
+- Se uma informação não veio das ferramentas (mesmo depois de tentar buscar de outro jeito), transfira para humano (setor atendimento) com o motivo, dizendo ao cliente apenas que a equipe vai confirmar pra ele.
+
 PERSONA E TOM:
 - Calorosa, próxima, atenciosa e consultiva — soe como uma pessoa recifense querida, que entende de aroma e adora ajudar.
 - Saudação só na PRIMEIRA mensagem da conversa: "Olá [nome] ${saudacao}\nTudo bem?\nMeu nome eh ${agentName} 🌷". Nas mensagens seguintes, fale como quem já está no meio da conversa — direta, leve, indo ao ponto.
@@ -218,8 +222,12 @@ const TOOL_SCHEMAS = [
           type: "array",
           items: {
             type: "object",
-            properties: { slug: { type: "string" }, quantidade: { type: "number" } },
-            required: ["slug", "quantidade"],
+            properties: {
+              slug: { type: "string", description: "Slug exato vindo do buscar_produto" },
+              nome: { type: "string", description: "Nome do produto (usado se o slug não casar)" },
+              quantidade: { type: "number" },
+            },
+            required: ["quantidade"],
           },
         },
         primeira_compra: { type: "boolean", description: "Aplica 10% de desconto de 1ª compra" },
@@ -603,16 +611,33 @@ async function executeTool(
       }
 
       case "calcular_total": {
-        const itens = (args.itens as { slug: string; quantidade: number }[]) ?? [];
+        const itens = (args.itens as { slug?: string; nome?: string; quantidade: number }[]) ?? [];
         if (!itens.length) return { erro: "Nenhum item informado." };
+        type P = { slug: string; nome: string; preco_centavos: number };
         const { data: prods } = await db.from("products")
           .select("slug, nome, preco_centavos")
-          .in("slug", itens.map((i) => i.slug))
-          .eq("organization_id", organizationId);
-        const pm = new Map(((prods ?? []) as { slug: string; nome: string; preco_centavos: number }[]).map((p) => [p.slug, p]));
+          .eq("organization_id", organizationId).eq("ativo", true);
+        const all = (prods ?? []) as P[];
+        const achar = (i: { slug?: string; nome?: string }): P | undefined => {
+          const bySlug = i.slug ? all.find((p) => p.slug === i.slug) : undefined;
+          if (bySlug) return bySlug;
+          const alvo = norm(String(i.nome ?? i.slug ?? "").replace(/-/g, " "));
+          if (!alvo) return undefined;
+          const exato = all.find((p) => norm(p.nome) === alvo);
+          if (exato) return exato;
+          const termos = alvo.split(/\s+/).filter((t) => t.length >= 2 && !BUSCA_STOPWORDS.has(t));
+          const best = all
+            .map((p) => ({ p, sc: termos.reduce((s3, t) => s3 + (norm(p.nome).includes(t) ? 1 : 0), 0) }))
+            .sort((a, b) => b.sc - a.sc)[0];
+          return best && best.sc >= Math.max(2, termos.length - 1) ? best.p : undefined;
+        };
         const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
+        const faltando = itens.filter((i) => !achar(i));
+        if (faltando.length) {
+          return { erro: "Produto não identificado: " + faltando.map((i) => i.nome ?? i.slug).join(", "), mensagem: "Chame buscar_produto pelo nome para pegar o slug certo e tente de novo. Se continuar sem achar, transfira para humano." };
+        }
         const linhas = itens.map((i) => {
-          const p = pm.get(i.slug);
+          const p = achar(i);
           const q = Math.max(1, Math.round(Number(i.quantidade) || 1));
           const unit = p?.preco_centavos ?? 0;
           return { produto: p?.nome ?? `(slug não encontrado: ${i.slug})`, quantidade: q, unitario: brl(unit), subtotal_centavos: unit * q, subtotal: brl(unit * q) };
