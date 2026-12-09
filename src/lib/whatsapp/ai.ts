@@ -1034,6 +1034,9 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
   let summary: string | undefined;
 
   const messages: Msg[] = [{ role: "system", content: systemPrompt }, ...history];
+  // Texto que o modelo escreve junto com chamadas de ferramenta fica guardado: só vai
+  // pro cliente se a resposta final vier vazia (evita 2 mensagens no mesmo turno).
+  let pendingText = "";
 
   for (let step = 0; step < 8; step++) {
     let message: OpenAI.Chat.Completions.ChatCompletionMessage;
@@ -1072,14 +1075,14 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
 
     // Sem chamadas de ferramenta: resposta final.
     if (!toolCalls.length) {
-      const text = sanitizeOutgoing(message.content ?? "");
+      const text = sanitizeOutgoing(message.content ?? "") || pendingText;
       if (text) await ctx.sendToCustomer(text);
       break;
     }
 
     // Texto intermediário antes de executar as ferramentas (ex: "Um momento...").
     const intermediateText = sanitizeOutgoing(message.content ?? "");
-    if (intermediateText) await ctx.sendToCustomer(intermediateText);
+    if (intermediateText) pendingText = intermediateText;
 
     // Executa cada ferramenta e devolve o resultado como mensagem role:"tool".
     for (const tc of toolCalls) {
@@ -1108,7 +1111,10 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
     }
 
     // Se já decidiu transferir/finalizar, não precisa rodar o loop de novo.
-    if (decision === "transfer" || decision === "done") break;
+    if (decision === "transfer" || decision === "done") {
+      if (pendingText) await ctx.sendToCustomer(pendingText);
+      break;
+    }
   }
 
   return { decision, transfer, summary };
