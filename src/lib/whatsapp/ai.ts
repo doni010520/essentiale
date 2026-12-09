@@ -138,6 +138,9 @@ CATÁLOGO, FOTOS E LINKS:
 - Foto ou print enviado pelo cliente: o produto é o que aparece NELA (leia o nome escrito no print do site). Busque por esse nome e responda sobre ELE, com o preço dele. Se não der pra identificar, pergunte o nome do produto.
 - O cliente citou um produto pelo nome: responda sobre o produto com ESSE nome no catálogo. Diga que um produto faz parte de kit/coleção só quando a descrição dele disser isso.
 - Quantidade ou total (ex.: "quero 8 iguais", "quanto fica?"): use SEMPRE a ferramenta calcular_total e repita o valor exato que ela devolver. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
+- Orçamento ("até 100", "entre 200 e 400", "mais caro"): passe preco_min/preco_max no buscar_produto e mostre só o que estiver DENTRO da faixa. Presente para uma pessoa = varejo (1 unidade); caixas "(N unidades)" são atacado e só entram se o cliente falar de quantidade, empresa ou evento.
+- Mostre só produtos com foto (tem_foto). Se o cliente pedir um sem foto, mande o link da página.
+- Itens do pedido: use o produto EXATO que o cliente escolheu, com a mesma variação/tamanho da foto que você mandou (ex.: Avelinè 100g continua 100g). "A primeira e a segunda" = as fotos na ordem em que você enviou. Ao somar itens novos, mantenha os já escolhidos iguais.
 - Sempre o produto do ASSUNTO ATUAL (o que ele pediu agora). Havendo muitas opções, mostre só as 2-3 principais ou pergunte qual ele quer ver.
 - Botões: "Ver detalhes (produto: <slug>)" → busque o produto com buscar_produto (pelo slug) e responda em 2-3 linhas: o essencial da descrição, tamanho, o PREÇO e o link da página (campo url). "Quero esse (produto: <slug>)" → confirme com carinho e já comece a coletar os dados do pedido. Aja pelo slug — você já sabe qual é.
 - Citação: quando a mensagem vier com '(respondendo à sua mensagem: "<trecho>")', o trecho é a legenda da foto que você mandou — é exatamente o produto que ele quer; siga com esse.
@@ -168,7 +171,6 @@ EXEMPLOS DE VOZ DA MARCA (use como referência de TOM; os preços/prazos sempre 
 - Apresentar difusor: "O difusor elétrico é perfeito para uma aromatização eficiente e praticamente imediata... é uma alternativa para quem prefere evitar chamas. Também temos essências concentradas e pastilhas aromáticas. Vou enviar os links por aqui…"
 - Recomendar fragrância: "Você vai gostar da Poésie e da Avelinè. A Felicità eh mais alecrim. A Poésie eh mais docinha, mas maravilhosa — nada enjoativo."
 - Conduzir pedido: "Me passa teus dados que já vou fazer o pedido: Nome, Endereço, E-mail, CPF. Você quer com entrega ou retirada?"
-- Acompanhar entrega: "Ele já saiu. Estou acompanhando a rota... já já chega aí."
 - Recuperação após demora: "Owww… mas teremos outras oportunidades! 🥰 Já está nos seguindo no Instagram?"
 - Brinde/encantamento: "Mandei um mini home spray pra você. Espero que goste! É um spray de ambiente, só borrifar que perfuma."
 - Pós-entrega: "Ah que coisa boa! Fico feliz que gostou. Agradecemos demais sua atenção conosco! 🌷"
@@ -188,6 +190,9 @@ const TOOL_SCHEMAS = [
         nome: { type: "string", description: "Parte do nome do produto (busca parcial, ex: 'difusor felicità')" },
         categoria: { type: "string", description: "Categoria: 'Home Spray', 'Difusor', 'Vela', 'Mini Vela', 'Refil', 'Essência', 'Sabonete', 'Kit/Presente', 'Atacado', 'Máquina de Aromatização', 'Bem-estar', 'Personalizado', 'Acessório'" },
         slug: { type: "string", description: "Slug exato do produto" },
+        preco_min: { type: "number", description: "Preço mínimo em reais (use quando o cliente der orçamento)" },
+        preco_max: { type: "number", description: "Preço máximo em reais (use quando o cliente der orçamento)" },
+        incluir_atacado: { type: "boolean", description: "true só quando o cliente falar de quantidade grande, revenda, empresa ou evento" },
       },
     },
   },
@@ -198,6 +203,9 @@ const TOOL_SCHEMAS = [
       type: "object" as const,
       properties: {
         categoria: { type: "string", description: "Filtrar por categoria (opcional). Deixe vazio para listar tudo." },
+        preco_min: { type: "number", description: "Preço mínimo em reais" },
+        preco_max: { type: "number", description: "Preço máximo em reais" },
+        incluir_atacado: { type: "boolean", description: "true só para quantidade grande, revenda, empresa ou evento" },
       },
     },
   },
@@ -464,6 +472,11 @@ function parseDataBR(s: string): string | null {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+// Caixas/kits de atacado: categoria Atacado ou nome "(N unidades)".
+function ehAtacado(p: { nome: string; categoria: string }): boolean {
+  return p.categoria === "Atacado" || /\(\s*\d+\s*unidades?\s*\)/i.test(p.nome);
+}
+
 async function executeTool(
   name: string,
   args: Record<string, unknown>,
@@ -485,9 +498,17 @@ async function executeTool(
           .eq("ativo", true);
         if (args.slug) q = q.eq("slug", String(args.slug));
         else if (args.categoria && !args.nome) q = q.eq("categoria", String(args.categoria));
-        const { data } = await q.limit(args.slug ? 1 : 80);
-        type ProdRow = { slug: string; nome: string; categoria: string; preco_centavos: number; url_produto: string | null; descricao: string | null; fragrancia: string | null; caracteristicas: unknown; exemplos_de_uso: unknown; cuidados: string | null; estoque: number | null };
+        const { data } = await q.limit(args.slug ? 1 : 500);
+        type ProdRow = { slug: string; nome: string; categoria: string; preco_centavos: number; url_produto: string | null; descricao: string | null; fragrancia: string | null; caracteristicas: unknown; exemplos_de_uso: unknown; cuidados: string | null; estoque: number | null; foto_arquivo?: string | null };
         let rows = (data ?? []) as ProdRow[];
+        // Varejo por padrão: caixas/kits "(N unidades)" e categoria Atacado só quando pedido.
+        const querAtacado = args.incluir_atacado === true || String(args.categoria ?? "") === "Atacado" || /unidades|atacado/i.test(String(args.nome ?? ""));
+        if (!args.slug && !querAtacado) rows = rows.filter((p) => !ehAtacado(p));
+        // Orçamento do cliente.
+        const pMin = Number(args.preco_min) > 0 ? Math.round(Number(args.preco_min) * 100) : 0;
+        const pMax = Number(args.preco_max) > 0 ? Math.round(Number(args.preco_max) * 100) : Infinity;
+        if (!args.slug && (pMin || pMax !== Infinity)) rows = rows.filter((p) => p.preco_centavos >= pMin && p.preco_centavos <= pMax);
+        if (!args.slug && !args.nome && (pMin || pMax !== Infinity)) rows.sort((a, b) => b.preco_centavos - a.preco_centavos);
 
         if (!args.slug && args.nome) {
           const termos = norm(String(args.nome)).split(/\s+/).filter((t) => t.length >= 2 && !BUSCA_STOPWORDS.has(t));
@@ -531,6 +552,7 @@ async function executeTool(
             modo_de_uso: p.exemplos_de_uso ?? null,
             cuidados: p.cuidados ?? null,
             disponivel: (p.estoque ?? 0) > 0,
+            tem_foto: !!p.foto_arquivo,
           })),
         };
       }
@@ -543,9 +565,14 @@ async function executeTool(
           .order("categoria")
           .order("nome");
         if (args.categoria) q = q.eq("categoria", String(args.categoria));
-        const { data } = await q.limit(50);
+        const { data } = await q.limit(200);
         type ListRow = { slug: string; nome: string; categoria: string; preco_centavos: number; url_produto: string | null };
-        return { produtos: ((data ?? []) as ListRow[]).map((p) => ({ slug: p.slug, nome: p.nome, categoria: p.categoria, preco: `R$ ${((p.preco_centavos ?? 0) / 100).toFixed(2).replace(".", ",")}`, url: p.url_produto })) };
+        let lista = (data ?? []) as ListRow[];
+        if (!(args.incluir_atacado === true || String(args.categoria ?? "") === "Atacado")) lista = lista.filter((p) => !ehAtacado(p));
+        const lMin = Number(args.preco_min) > 0 ? Math.round(Number(args.preco_min) * 100) : 0;
+        const lMax = Number(args.preco_max) > 0 ? Math.round(Number(args.preco_max) * 100) : Infinity;
+        lista = lista.filter((p) => p.preco_centavos >= lMin && p.preco_centavos <= lMax).slice(0, 50);
+        return { produtos: lista.map((p) => ({ slug: p.slug, nome: p.nome, categoria: p.categoria, preco: `R$ ${((p.preco_centavos ?? 0) / 100).toFixed(2).replace(".", ",")}`, url: p.url_produto })) };
       }
 
       case "recomendar_fragrancia": {
