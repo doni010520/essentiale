@@ -110,6 +110,9 @@ CATÁLOGO, FOTOS E LINKS:
 - Consulte buscar_produto antes de falar preço — preço e disponibilidade vêm sempre de lá (o campo "disponivel" diz o que está pronto). Se uma busca voltar vazia, é só refinar: tente um termo mais simples (só "difusor", só "vela") ou use listar_catalogo para ver a categoria.
 - Mostre produtos com a ferramenta enviar_foto_produto: a foto sai com nome + preço + uma frase gostosa, e o cliente recebe junto dois botões — "Ver detalhes" e "Quero esse". Mande a foto primeiro; o link da página você envia quando ele escolher um produto (clicou "Ver detalhes", pediu o link, ou vai fechar).
 - "Onde compro?", "como compro?", "tem site?" ou "manda o link" → mande o link da página do produto (campo url do buscar_produto) e, na mesma mensagem, ofereça também fechar por aqui no WhatsApp. O link da loja é o caminho principal; o pedido pelo WhatsApp é a alternativa para quem prefere.
+- Foto ou print enviado pelo cliente: o produto é o que aparece NELA (leia o nome escrito no print do site). Busque por esse nome e responda sobre ELE, com o preço dele. Se não der pra identificar, pergunte o nome do produto.
+- O cliente citou um produto pelo nome: responda sobre o produto com ESSE nome no catálogo. Diga que um produto faz parte de kit/coleção só quando a descrição dele disser isso.
+- Quantidade (ex.: "quero 8 iguais"): calcule com o preço unitário do produto pedido e confirme. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
 - Sempre o produto do ASSUNTO ATUAL (o que ele pediu agora). Havendo muitas opções, mostre as 3–4 principais da categoria ou pergunte qual ele quer ver.
 - Botões: "Ver detalhes (produto: <slug>)" → busque o produto com buscar_produto (pelo slug) e apresente um detalhe gostoso e completo, com base nos campos retornados: descrição sensorial, fragrância, características (tamanho/duração), modo de uso, cuidados, o PREÇO e o link da página (campo url). "Quero esse (produto: <slug>)" → confirme com carinho e já comece a coletar os dados do pedido. Aja pelo slug — você já sabe qual é.
 - Citação: quando a mensagem vier com '(respondendo à sua mensagem: "<trecho>")', o trecho é a legenda da foto que você mandou — é exatamente o produto que ele quer; siga com esse.
@@ -860,23 +863,48 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
   // Histórico recente (exclui notas internas)
   const { data: hist } = await ctx.db
     .from("messages")
-    .select("direction, sender_type, body, content_type, is_internal, reply_excerpt")
+    .select("direction, sender_type, body, content_type, is_internal, reply_excerpt, media_url, created_at")
     .eq("conversation_id", ctx.conversationId)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false })
     .limit(30);
+  const histAsc = [...(hist ?? [])].reverse();
+  // Fotos que o CLIENTE mandou (prints do site, foto do produto): a IA precisa VER.
+  // Só as 3 mais recentes vão como imagem (custo); as antigas viram "[foto]".
+  const recentImgs = new Set(
+    histAsc
+      .filter((m) => m.sender_type === "contact" && m.content_type === "image" && m.media_url)
+      .slice(-3)
+      .map((m) => m.media_url as string),
+  );
+  const turnStartedAt = new Date().toISOString();
 
   type Msg = OpenAI.Chat.Completions.ChatCompletionMessageParam;
-  const history: Msg[] = ((hist ?? []) as {
+  const history: Msg[] = (histAsc as {
     direction: string;
     sender_type: string;
     body: string | null;
     content_type: string;
     is_internal?: boolean;
     reply_excerpt?: string | null;
+    media_url?: string | null;
   }[])
     .filter((m) => !m.is_internal)
     .map((m): Msg | null => {
-      let content = m.body ?? (m.content_type !== "text" ? `[${m.content_type}]` : "");
+      if (m.sender_type === "contact" && m.content_type === "image") {
+        const legenda = (m.body ?? "").trim();
+        const txt = `[o cliente enviou uma foto${legenda ? ` com a legenda: "${legenda}"` : ""}]`;
+        if (m.media_url && recentImgs.has(m.media_url)) {
+          return {
+            role: "user",
+            content: [
+              { type: "text", text: `${txt} Olhe a imagem: identifique o produto pelo NOME escrito nela (print do site) ou pela aparência, e confirme com buscar_produto.` },
+              { type: "image_url", image_url: { url: m.media_url, detail: "low" } },
+            ],
+          };
+        }
+        return { role: "user", content: txt };
+      }
+      let content = (m.body ?? "").trim() || (m.content_type !== "text" ? `[${m.content_type}]` : "");
       if (!content) return null;
       // Citação: se o cliente RESPONDEU/citou uma mensagem (ex.: a foto de um produto
       // que a Caroline mandou, cuja legenda é "Nome — R$preço"), injeta o trecho citado
@@ -957,6 +985,14 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
       content: message.content ?? "",
       ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
     });
+
+    // Cliente mandou mensagem nova enquanto eu pensava: a execução dessa mensagem nova
+    // responde com o contexto completo. Esta aqui fica quieta (evita resposta dupla).
+    const { data: newerIn } = await ctx.db
+      .from("messages").select("id")
+      .eq("conversation_id", ctx.conversationId).eq("direction", "in")
+      .gt("created_at", turnStartedAt).limit(1).maybeSingle();
+    if (newerIn) return { decision: "wait" };
 
     // Sem chamadas de ferramenta: resposta final.
     if (!toolCalls.length) {
