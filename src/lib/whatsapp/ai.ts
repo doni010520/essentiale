@@ -139,6 +139,7 @@ CATÁLOGO, FOTOS E LINKS:
 - O cliente citou um produto pelo nome: responda sobre o produto com ESSE nome no catálogo. Diga que um produto faz parte de kit/coleção só quando a descrição dele disser isso.
 - Quantidade ou total (ex.: "quero 8 iguais", "quanto fica?"): use SEMPRE a ferramenta calcular_total e repita o valor exato que ela devolver. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
 - Orçamento ("até 100", "entre 200 e 400", "mais caro"): passe preco_min/preco_max no buscar_produto e mostre só o que estiver DENTRO da faixa. Presente para uma pessoa = varejo (1 unidade); caixas "(N unidades)" são atacado e só entram se o cliente falar de quantidade, empresa ou evento.
+- Orçamento acima do que temos em peça única (presente individual passa pouco de R$ 240): diga isso com leveza e sugira COMBINAR 2-3 itens que somem perto do valor (confira a soma com calcular_total). Mostrar produtos fora da faixa como se servissem, nunca.
 - Mostre só produtos com foto (tem_foto). Se o cliente pedir um sem foto, mande o link da página.
 - Itens do pedido: use o produto EXATO que o cliente escolheu, com a mesma variação/tamanho da foto que você mandou (ex.: Avelinè 100g continua 100g). "A primeira e a segunda" = as fotos na ordem em que você enviou. Ao somar itens novos, mantenha os já escolhidos iguais.
 - Sempre o produto do ASSUNTO ATUAL (o que ele pediu agora). Havendo muitas opções, mostre só as 2-3 principais ou pergunte qual ele quer ver.
@@ -473,8 +474,9 @@ function parseDataBR(s: string): string | null {
 }
 
 // Caixas/kits de atacado: categoria Atacado ou nome "(N unidades)".
-function ehAtacado(p: { nome: string; categoria: string }): boolean {
-  return p.categoria === "Atacado" || /\(\s*\d+\s*unidades?\s*\)/i.test(p.nome);
+function ehAtacado(p: { nome: string; categoria: string; caracteristicas?: unknown }): boolean {
+  const carac = JSON.stringify(p.caracteristicas ?? "");
+  return p.categoria === "Atacado" || /\(\s*\d+\s*unidades?\s*\)/i.test(p.nome) || /Corporativo e Eventos/i.test(carac);
 }
 
 async function executeTool(
@@ -559,14 +561,14 @@ async function executeTool(
 
       case "listar_catalogo": {
         let q = db.from("products")
-          .select("slug, nome, categoria, preco_centavos, url_produto, ativo")
+          .select("slug, nome, categoria, preco_centavos, url_produto, ativo, caracteristicas")
           .eq("organization_id", organizationId)
           .eq("ativo", true)
           .order("categoria")
           .order("nome");
         if (args.categoria) q = q.eq("categoria", String(args.categoria));
         const { data } = await q.limit(200);
-        type ListRow = { slug: string; nome: string; categoria: string; preco_centavos: number; url_produto: string | null };
+        type ListRow = { slug: string; nome: string; categoria: string; preco_centavos: number; url_produto: string | null; caracteristicas?: unknown };
         let lista = (data ?? []) as ListRow[];
         if (!(args.incluir_atacado === true || String(args.categoria ?? "") === "Atacado")) lista = lista.filter((p) => !ehAtacado(p));
         const lMin = Number(args.preco_min) > 0 ? Math.round(Number(args.preco_min) * 100) : 0;
@@ -1077,6 +1079,8 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
   // Texto que o modelo escreve junto com chamadas de ferramenta fica guardado: só vai
   // pro cliente se a resposta final vier vazia (evita 2 mensagens no mesmo turno).
   let pendingText = "";
+  let enviouAlgo = false;
+  const enviar = async (t: string) => { await ctx.sendToCustomer(t); enviouAlgo = true; };
 
   for (let step = 0; step < 8; step++) {
     let message: OpenAI.Chat.Completions.ChatCompletionMessage;
@@ -1116,7 +1120,7 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
     // Sem chamadas de ferramenta: resposta final.
     if (!toolCalls.length) {
       const text = sanitizeOutgoing(message.content ?? "") || pendingText;
-      if (text) await ctx.sendToCustomer(text);
+      if (text) await enviar(text);
       break;
     }
 
@@ -1152,7 +1156,11 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
 
     // Se já decidiu transferir/finalizar, não precisa rodar o loop de novo.
     if (decision === "transfer" || decision === "done") {
-      if (pendingText) await ctx.sendToCustomer(pendingText);
+      if (pendingText) await enviar(pendingText);
+      // Transferiu sem falar nada: o cliente NUNCA fica no silêncio.
+      if (decision === "transfer" && !enviouAlgo) {
+        await enviar("Vou chamar alguém da nossa equipe pra te ajudar com isso 🌷 Com o movimento de fim de ano pode demorar um pouquinho, mas logo te respondem por aqui.");
+      }
       break;
     }
   }
