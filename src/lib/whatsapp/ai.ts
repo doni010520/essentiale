@@ -101,7 +101,7 @@ MENSAGENS CURTAS (regra nº 1, a mais importante):
 
 PRODUTO ESCOLHIDO = FECHAR O PEDIDO (regra nº 2):
 - Assim que o cliente escolhe um produto ("quero essa", "essa", "vou levar", "quero 8", clicou "Quero esse", mandou foto dizendo que quer), PARE de oferecer outros produtos.
-- Confirme em uma linha o produto, a quantidade e o total, e já peça os dados do pedido.
+- Confirme em uma linha o produto, a quantidade e o total (via calcular_total), e já peça os dados do pedido.
 - Só volte a mostrar outros produtos se o cliente pedir.
 
 PERSONA E TOM:
@@ -122,7 +122,7 @@ CATÁLOGO, FOTOS E LINKS:
 - "Onde compro?", "como compro?", "tem site?" ou "manda o link" → mande o link da página do produto (campo url do buscar_produto) e, na mesma mensagem, ofereça também fechar por aqui no WhatsApp. O link da loja é o caminho principal; o pedido pelo WhatsApp é a alternativa para quem prefere.
 - Foto ou print enviado pelo cliente: o produto é o que aparece NELA (leia o nome escrito no print do site). Busque por esse nome e responda sobre ELE, com o preço dele. Se não der pra identificar, pergunte o nome do produto.
 - O cliente citou um produto pelo nome: responda sobre o produto com ESSE nome no catálogo. Diga que um produto faz parte de kit/coleção só quando a descrição dele disser isso.
-- Quantidade (ex.: "quero 8 iguais"): calcule com o preço unitário do produto pedido e confirme. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
+- Quantidade ou total (ex.: "quero 8 iguais", "quanto fica?"): use SEMPRE a ferramenta calcular_total e repita o valor exato que ela devolver. Pedido com frase ou arte personalizada: transfira para humano (setor atendimento).
 - Sempre o produto do ASSUNTO ATUAL (o que ele pediu agora). Havendo muitas opções, mostre só as 2-3 principais ou pergunte qual ele quer ver.
 - Botões: "Ver detalhes (produto: <slug>)" → busque o produto com buscar_produto (pelo slug) e responda em 2-3 linhas: o essencial da descrição, tamanho, o PREÇO e o link da página (campo url). "Quero esse (produto: <slug>)" → confirme com carinho e já comece a coletar os dados do pedido. Aja pelo slug — você já sabe qual é.
 - Citação: quando a mensagem vier com '(respondendo à sua mensagem: "<trecho>")', o trecho é a legenda da foto que você mandou — é exatamente o produto que ele quer; siga com esse.
@@ -206,6 +206,25 @@ const TOOL_SCHEMAS = [
         slug: { type: "string", description: "Slug do produto (preferencial)" },
         nome: { type: "string", description: "Nome do produto (alternativo ao slug)" },
       },
+    },
+  },
+  {
+    name: "calcular_total",
+    description: "Calcula o valor total de itens (preço unitário x quantidade, com o desconto de 10% da 1ª compra se indicado). SEMPRE use antes de falar qualquer total ou valor com quantidade — nunca faça a conta de cabeça.",
+    parameters: {
+      type: "object" as const,
+      properties: {
+        itens: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { slug: { type: "string" }, quantidade: { type: "number" } },
+            required: ["slug", "quantidade"],
+          },
+        },
+        primeira_compra: { type: "boolean", description: "Aplica 10% de desconto de 1ª compra" },
+      },
+      required: ["itens"],
     },
   },
   {
@@ -581,6 +600,26 @@ async function executeTool(
           prazo,
           aviso: "Estimativa. O valor final é confirmado no checkout.",
         };
+      }
+
+      case "calcular_total": {
+        const itens = (args.itens as { slug: string; quantidade: number }[]) ?? [];
+        if (!itens.length) return { erro: "Nenhum item informado." };
+        const { data: prods } = await db.from("products")
+          .select("slug, nome, preco_centavos")
+          .in("slug", itens.map((i) => i.slug))
+          .eq("organization_id", organizationId);
+        const pm = new Map(((prods ?? []) as { slug: string; nome: string; preco_centavos: number }[]).map((p) => [p.slug, p]));
+        const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
+        const linhas = itens.map((i) => {
+          const p = pm.get(i.slug);
+          const q = Math.max(1, Math.round(Number(i.quantidade) || 1));
+          const unit = p?.preco_centavos ?? 0;
+          return { produto: p?.nome ?? `(slug não encontrado: ${i.slug})`, quantidade: q, unitario: brl(unit), subtotal_centavos: unit * q, subtotal: brl(unit * q) };
+        });
+        const subtotal = linhas.reduce((s2, l) => s2 + l.subtotal_centavos, 0);
+        const desconto = args.primeira_compra === true ? Math.round(subtotal * 0.1) : 0;
+        return { itens: linhas, subtotal: brl(subtotal), desconto_primeira_compra: desconto ? brl(desconto) : null, total_sem_frete: brl(subtotal - desconto), observacao: "Frete à parte (calcular_frete)." };
       }
 
       case "criar_pedido": {
