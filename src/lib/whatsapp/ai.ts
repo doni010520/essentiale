@@ -558,10 +558,11 @@ async function executeTool(
             preco: `R$ ${((p.preco_centavos ?? 0) / 100).toFixed(2).replace(".", ",")}`,
             preco_centavos: p.preco_centavos,
             url: p.url_produto,
-            descricao: p.descricao,
+            // Lista com vários produtos: resumo curto (economia). Produto único: descrição inteira.
+            descricao: rows.length > 1 && p.descricao && p.descricao.length > 350 ? p.descricao.slice(0, 350) + "… (peça os detalhes pelo slug)" : p.descricao,
             caracteristicas: p.caracteristicas ?? null,
             modo_de_uso: p.exemplos_de_uso ?? null,
-            cuidados: p.cuidados ?? null,
+            cuidados: rows.length > 1 ? null : (p.cuidados ?? null),
             disponivel: (p.estoque ?? 0) > 0,
             tem_foto: !!p.foto_arquivo,
           })),
@@ -979,16 +980,67 @@ function sanitizeOutgoing(raw: string): string {
     .trim();
 }
 
+// ── Visão para modelos sem imagem (DeepSeek) ──
+// Cache em memória por URL: a mesma foto não é descrita de novo a cada turno.
+const cacheFoto = new Map<string, string>();
+
+function histAscUrls(res: { data: unknown }): string[] {
+  const rows = ((res.data ?? []) as { sender_type: string; content_type: string; media_url: string | null }[]).slice().reverse();
+  return rows
+    .filter((m) => m.sender_type === "contact" && m.content_type === "image" && m.media_url)
+    .slice(-3)
+    .map((m) => m.media_url as string);
+}
+
+async function descreverFoto(url: string): Promise<string> {
+  const hit = cacheFoto.get(url);
+  if (hit) return hit;
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return "(não foi possível ver a foto)";
+  try {
+    const r = await new OpenAI({ apiKey: key }).chat.completions.create({
+      model: "gpt-4.1-mini",
+      max_tokens: 200,
+      temperature: 0,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: "Foto enviada por cliente de uma loja de velas, difusores e home sprays. Se for print do site, transcreva o NOME do produto e o preço exatamente como aparecem. Se for foto de produto, diga o tipo de produto, formato, cor e qualquer texto escrito nele. Responda em português, em até 3 linhas, só o que dá pra ver." },
+          { type: "image_url", image_url: { url, detail: "low" } },
+        ],
+      }],
+    });
+    const d = (r.choices[0].message.content ?? "").trim() || "(foto sem descrição)";
+    cacheFoto.set(url, d);
+    return d;
+  } catch {
+    return "(não foi possível ver a foto)";
+  }
+}
+
 // ── Loop do agente (OpenAI function-calling) ──
 
 export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
-  const apiKey = process.env.OPENAI_API_KEY;
+  // DeepSeek (conversa, mais barato) ou OpenAI, conforme o modelo do agente.
+  const usaDeepseek = /^deepseek/i.test(ctx.agent.model);
+  const apiKey = usaDeepseek ? process.env.DEEPSEEK_API_KEY : process.env.OPENAI_API_KEY;
   if (!apiKey) {
     await ctx.sendToCustomer("No momento não consigo te atender automaticamente. Vou te transferir para uma atendente.");
-    return { decision: "transfer", transfer: { setor: "atendimento", motivo: "IA indisponível (sem chave OpenAI)" } };
+    return { decision: "transfer", transfer: { setor: "atendimento", motivo: `IA indisponível (sem chave ${usaDeepseek ? "DeepSeek" : "OpenAI"})` } };
   }
 
-  const client = new OpenAI({ apiKey });
+  const client = usaDeepseek ? new OpenAI({ apiKey, baseURL: "https://api.deepseek.com" }) : new OpenAI({ apiKey });
+  // DeepSeek não enxerga imagem: a foto do cliente vira texto via gpt-4.1-mini (chamada curta).
+  const descricoesFoto = new Map<string, string>();
+  if (usaDeepseek) {
+    const urls = histAscUrls(await ctx.db
+      .from("messages")
+      .select("sender_type, content_type, media_url, created_at")
+      .eq("conversation_id", ctx.conversationId)
+      .order("created_at", { ascending: false })
+      .limit(30));
+    for (const u of urls) descricoesFoto.set(u, await descreverFoto(u));
+  }
 
   // Histórico recente (exclui notas internas)
   const { data: hist } = await ctx.db
@@ -1023,7 +1075,10 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
       if (m.sender_type === "contact" && m.content_type === "image") {
         const legenda = (m.body ?? "").trim();
         const txt = `[o cliente enviou uma foto${legenda ? ` com a legenda: "${legenda}"` : ""}]`;
-        if (m.media_url && recentImgs.has(m.media_url)) {
+        if (m.media_url && descricoesFoto.has(m.media_url)) {
+          return { role: "user", content: `${txt} O que aparece na foto: ${descricoesFoto.get(m.media_url)} (identifique o produto pelo NOME e confirme com buscar_produto).` };
+        }
+        if (m.media_url && recentImgs.has(m.media_url) && !usaDeepseek) {
           return {
             role: "user",
             content: [
@@ -1078,7 +1133,7 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
     (alreadyGreeted
       ? "\n\nIMPORTANTE: esta conversa JÁ está em andamento e você JÁ cumprimentou e se apresentou antes. NÃO repita a saudação inicial nem \"Meu nome eh Caroline\". Responda direto à última mensagem do cliente, dando continuidade natural."
       : "");
-  const model = /^(gpt|o\d|chatgpt)/i.test(ctx.agent.model) ? ctx.agent.model : "gpt-4.1-mini";
+  const model = /^(gpt|o\d|chatgpt|deepseek)/i.test(ctx.agent.model) ? ctx.agent.model : "gpt-4.1-mini";
   const maxTokens = 500;
   // Temperatura configurável (default 0.4), limitada ao intervalo aceito pela API.
   const temperature = Math.min(1, Math.max(0, ctx.agent.temperature ?? 0.4));
@@ -1218,7 +1273,7 @@ function mapAgentRow(data: { name?: string; prompt?: string; model?: string; con
   return {
     customInstructions: (data.prompt as string) || "",
     basePromptOverride: (cfg.base_prompt as string)?.trim() || undefined,
-    model: /^(gpt|o\d|chatgpt)/i.test(model) ? model : "gpt-4.1-mini",
+    model: /^(gpt|o\d|chatgpt|deepseek)/i.test(model) ? model : "gpt-4.1-mini",
     temperature: typeof cfg.temperature === "number" ? cfg.temperature : 0.4,
     knowledge: cfg.knowledge as string | undefined,
     agentName: (data.name as string)?.trim() || "Caroline",
