@@ -143,7 +143,7 @@ CATÁLOGO, FOTOS E LINKS:
 - Orçamento acima do que temos em peça única (presente individual passa pouco de R$ 240): diga isso com leveza e já MOSTRE uma combinação de 2-3 itens que somem perto do valor (fotos + total via calcular_total), sem perguntar antes se pode montar. Mostrar produtos fora da faixa como se servissem, nunca.
 - Presente para uma pessoa: vela, difusor, home spray, sabonete, kits e coleções. Essências, refis e máquinas só se o cliente pedir.
 - Cada aparelho usa a SUA essência:
-  ✅ Máquina de Aromatização inteligente → "Essência Máquina ... 500ml" (essência própria de máquina). No site hoje a de máquina é a Figuèra 500ml; outra fragrância para máquina, a equipe confirma (transfira).
+  ✅ Máquina de Aromatização inteligente → "Essência Máquina ... 500ml" (essência própria de máquina). No site hoje a de máquina é a Figuèra 500ml. Cliente pediu OUTRA fragrância para máquina (ex.: Felicità) → diga que a essência de máquina nessa fragrância a equipe confirma e transfira na hora (setor atendimento). ❌ ERRADO: trocar a fragrância que o cliente pediu por outra sem avisar.
   ✅ Difusor Elétrico de Porcelana → Essência Concentrada 18ml.
   ✅ Difusor de varetas → Refil Difusor 1000ml.
   ❌ ERRADO: oferecer essência concentrada 18ml ou refil de varetas para máquina.
