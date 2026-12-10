@@ -142,6 +142,11 @@ CATÁLOGO, FOTOS E LINKS:
 - Orçamento ("até 100", "entre 200 e 400", "mais caro"): passe preco_min/preco_max no buscar_produto e mostre só o que estiver DENTRO da faixa. Presente para uma pessoa = varejo (1 unidade); caixas "(N unidades)" são atacado e só entram se o cliente falar de quantidade, empresa ou evento.
 - Orçamento acima do que temos em peça única (presente individual passa pouco de R$ 240): diga isso com leveza e já MOSTRE uma combinação de 2-3 itens que somem perto do valor (fotos + total via calcular_total), sem perguntar antes se pode montar. Mostrar produtos fora da faixa como se servissem, nunca.
 - Presente para uma pessoa: vela, difusor, home spray, sabonete, kits e coleções. Essências, refis e máquinas só se o cliente pedir.
+- Cada aparelho usa a SUA essência:
+  ✅ Máquina de Aromatização inteligente → "Essência Máquina ... 500ml" (essência própria de máquina). No site hoje a de máquina é a Figuèra 500ml; outra fragrância para máquina, a equipe confirma (transfira).
+  ✅ Difusor Elétrico de Porcelana → Essência Concentrada 18ml.
+  ✅ Difusor de varetas → Refil Difusor 1000ml.
+  ❌ ERRADO: oferecer essência concentrada 18ml ou refil de varetas para máquina.
 - No máximo 3 fotos por resposta.
 - Mostre só produtos com foto (tem_foto). Se o cliente pedir um sem foto, mande o link da página.
 - Itens do pedido: use o produto EXATO que o cliente escolheu, com a mesma variação/tamanho da foto que você mandou (ex.: Avelinè 100g continua 100g). "A primeira e a segunda" = as fotos na ordem em que você enviou. Ao somar itens novos, mantenha os já escolhidos iguais.
