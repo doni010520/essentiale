@@ -263,6 +263,26 @@ export async function persistInbound(messages: InboundMessage[]) {
       convStatus = existing.status;
       convBotNode = existing.bot_node_id;
       convAiEnabled = (existing as { ai_enabled?: boolean }).ai_enabled !== false;
+
+      // Volta pra IA: cliente escreve numa conversa que a equipe assumiu (open/queued/closed
+      // ou IA desligada) mas que está PARADA há 12h+ (nenhuma msg em nenhuma direção).
+      // Assim cliente antigo que retorna é atendido; atendimento humano em andamento fica intacto.
+      const AI_RETURN_MS = Number(process.env.AI_RETURN_HOURS ?? 12) * 3_600_000;
+      if (!fromMe && !isGroup && AI_RETURN_MS > 0 && automationActive && (convStatus !== "bot" || !convAiEnabled)) {
+        const { data: lastAny } = await db
+          .from("messages")
+          .select("created_at")
+          .eq("conversation_id", existing.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const lastMs = lastAny?.created_at ? new Date(lastAny.created_at as string).getTime() : 0;
+        if (Date.now() - lastMs >= AI_RETURN_MS) {
+          await db.from("conversations").update({ status: "bot", ai_enabled: true, closed_at: null }).eq("id", existing.id);
+          convStatus = "bot";
+          convAiEnabled = true;
+        }
+      }
     } else {
       isNew = true;
       convStatus = fromMe ? "open" : automationActive ? "bot" : "queued";
