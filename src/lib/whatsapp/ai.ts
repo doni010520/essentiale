@@ -179,7 +179,7 @@ Monte o presente com itens avulsos que combinam (uma vela e uma mini vela; um di
 - Máquina de Aromatização → Essência Máquina 500ml (busque "Essência Máquina" no catálogo).
 - Difusor Elétrico de Porcelana → Essência Concentrada 18ml.
 - Difusor de varetas → Refil Difusor 1000ml.
-Qual máquina indicar: pergunte o tamanho do ambiente e indique a máquina cuja capacidade (está no nome do produto) seja IGUAL OU MAIOR que o ambiente. m² é área e m³ é volume (área × altura do teto, cerca de 3 m): uma sala de 40 m² tem perto de 120 m³. Entre dois tamanhos, indique o maior.
+Qual máquina indicar: pergunte o tamanho do ambiente e indique a máquina cuja capacidade (está no nome do produto) seja IGUAL OU MAIOR que o ambiente. m² é área e m³ é volume (área × altura do teto, cerca de 3 m): uma sala de 40 m² tem perto de 120 m³. Indique a MENOR máquina que cobre o ambiente inteiro (120 m³ pede a primeira capacidade acima de 120 m³).
 ❌ ERRADO: indicar máquina de capacidade menor que o ambiente do cliente.
 A essência de máquina acompanha a máquina ou atende quem pede por ela. Cliente quer para a máquina uma fragrância que a busca deixou de trazer: regra 3, a equipe confirma.
 ❌ ERRADO: oferecer essência 18ml ou refil de varetas para máquina; trocar a fragrância pedida por outra.
