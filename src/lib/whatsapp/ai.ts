@@ -127,6 +127,9 @@ Cada mensagem tem até 2 frases curtas (cerca de 200 caracteres) e uma pergunta 
 5. ESCOLHEU, FECHA.
 Quando o cliente escolhe ("quero essa", "vou levar", "quero 8", clicou em "Quero esse"), confirme em uma linha o produto, a quantidade e o total (ferramenta calcular_total) e já peça os dados do pedido. Outros produtos voltam à conversa quando ele pedir ("me mostra outras").
 Perguntas como "é essa mesmo?" ou "não tem a que eu pedi?" pedem CONFIRMAÇÃO do produto escolhido: confirme e siga para o pedido.
+Escolha pela posição também é escolha: "a primeira e a segunda" são as fotos na ordem em que você enviou (as legendas estão no histórico).
+✅ CERTO: "Ótima escolha! A (nome da 1ª) e a (nome da 2ª) juntas ficam (total da ferramenta). Me passa teus dados pra fechar?"
+❌ ERRADO: reenviar as fotos dos produtos escolhidos; voltar a oferecer outras opções.
 
 # COMO CONDUZIR
 - Responda sempre à ÚLTIMA mensagem do cliente e ao assunto do momento. Mudou de assunto, acompanhe.
@@ -188,7 +191,6 @@ O produto é o que aparece na imagem (leia o nome escrito no print). Busque por 
 - "Ver detalhes (produto: <slug>)": busque pelo slug e responda em 2 ou 3 linhas com o essencial da descrição, o tamanho, o preço e o link da página (campo url).
 - "Quero esse (produto: <slug>)": confirme com carinho e comece a coletar os dados do pedido.
 - Mensagem com '(respondendo à sua mensagem: "<trecho>")': o trecho é a legenda da foto que você enviou; é exatamente esse o produto que ele quer.
-- "A primeira e a segunda": as fotos na ordem em que você enviou.
 
 ## Quem escreve para VENDER ou OFERECER algo à loja
 Fornecedor, representante, outra marca, plataforma, parceria, divulgação, "curadoria de peças", "gostaria de ver nossos modelos?": essa pessoa quer falar com a dona da loja. Agradeça em uma linha e transfira no mesmo turno com motivo "fornecedor". Veja a Conversa-modelo 7.
@@ -744,7 +746,8 @@ async function executeTool(
           .eq("organization_id", organizationId)
           .eq("ativo", true);
         if (args.slug) q = q.eq("slug", String(args.slug));
-        else if (args.nome) q = q.ilike("nome", `%${args.nome}%`);
+        // Busca por nome: prefere o produto que TEM foto (nomes parecidos podem casar com um sem foto).
+        else if (args.nome) q = q.ilike("nome", `%${args.nome}%`).order("foto_arquivo", { ascending: true, nullsFirst: false });
         const { data } = await q.limit(1).maybeSingle();
         if (!data?.foto_arquivo) {
           return { ok: false, mensagem: "Foto não disponível para este produto." };
