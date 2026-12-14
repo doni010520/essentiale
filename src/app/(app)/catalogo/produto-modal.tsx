@@ -362,7 +362,7 @@ export function ProdutoModal({ product, open, onClose, onSaved }: Props) {
                     />
                   </button>
                   <span className="text-sm text-ink">
-                    {form.ativo ? "Produto ativo (visível para a Caroline)" : "Produto inativo (oculto)"}
+                    {form.ativo ? "Produto ativo (visível para a Ella)" : "Produto inativo (oculto)"}
                   </span>
                 </div>
               </div>
@@ -414,7 +414,7 @@ export function ProdutoModal({ product, open, onClose, onSaved }: Props) {
               <div className="space-y-6">
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
                   <p className="text-xs text-amber-800">
-                    <strong>Dica:</strong> A foto principal é enviada pela Caroline no WhatsApp quando o cliente pede para ver o produto. Use imagens em WEBP para melhor desempenho.
+                    <strong>Dica:</strong> A foto principal é enviada pela Ella no WhatsApp quando o cliente pede para ver o produto. Use imagens em WEBP para melhor desempenho.
                   </p>
                 </div>
 

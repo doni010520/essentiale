@@ -297,7 +297,7 @@ export function parseMetaWebhook(payload: any): InboundMessage[] {
           const id: string = typeof reply.id === "string" ? reply.id : "";
           buttonId = id || undefined;
           if (id.startsWith("menu:")) {
-            // Escolha do menu de entrada: o título cru ("Nossa IA Caroline") seria mal lido
+            // Escolha do menu de entrada: o título cru ("Nossa IA Ella") seria mal lido
             // pela IA (parece elogio: "Nossa!"). Roteamos pelo buttonId e damos uma INTENÇÃO clara.
             body = id === "menu:humano" ? "Quero falar com um atendente." : "Quero começar o atendimento. 🌷";
           } else {

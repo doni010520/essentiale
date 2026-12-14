@@ -552,10 +552,10 @@ export async function persistInbound(messages: InboundMessage[]) {
       continue;
     }
 
-    // ====== MENU DE ENTRADA: IA (Caroline) ou atendente humano ======
+    // ====== MENU DE ENTRADA: IA (Ella) ou atendente humano ======
     // No 1º contato oferecemos a escolha. Se o cliente escolher humano, vai pra fila
     // com uma mensagem que JÁ define a expectativa de tempo (tira a ansiedade).
-    // Rollout por allowlist: número fora da lista não vê NADA da Caroline (nem o menu);
+    // Rollout por allowlist: número fora da lista não vê NADA da Ella (nem o menu);
     // a conversa só fica registrada para a equipe atender.
     let iaLiberada = true;
     if (!fromMe && !isGroup) {
@@ -574,19 +574,19 @@ export async function persistInbound(messages: InboundMessage[]) {
         continue; // escolheu humano → não aciona a IA
       }
       if (msg.buttonId === "menu:ia") {
-        // Escolheu a Caroline: garante modo IA e segue para o fluxo do chatbot abaixo.
+        // Escolheu a Ella: garante modo IA e segue para o fluxo do chatbot abaixo.
         await db.from("conversations").update({ status: "bot", ai_enabled: true }).eq("id", conversationId);
         convStatus = "bot";
         convAiEnabled = true;
       } else if (isNew && automationActive) {
         // 1º contato: mostra o menu e NÃO roda a IA neste turno (espera a escolha).
-        // Abertura com saudação + nome do cliente + apresentação da Caroline, em linhas
+        // Abertura com saudação + nome do cliente + apresentação da Ella, em linhas
         // curtas (legível, sem emendar tudo num parágrafo só).
         const primeiroNome = (contact?.name ?? "").trim().split(/\s+/)[0];
         const ola = primeiroNome ? `Olá, ${primeiroNome}! ` : "Olá! ";
         const intro =
           `${ola}Tudo bem? 🌷\n` +
-          `Sou a Caroline, atendente virtual da Essentiale. Posso te atender agora ou te passar pra equipe (no fim de ano a equipe pode demorar um pouco).\n\n` +
+          `Sou a Ella, assistente virtual da Essentiale Fragrance. Posso te atender agora ou te passar pra equipe (no fim de ano a equipe pode demorar um pouco).\n\n` +
           `Como prefere?`;
         const prov = getProvider(channel as Channel);
         if (prov.sendButtons) {
@@ -594,12 +594,12 @@ export async function persistInbound(messages: InboundMessage[]) {
             to: msg.from,
             body: intro,
             buttons: [
-              { id: "menu:ia", title: "Nossa IA Caroline" },
+              { id: "menu:ia", title: "Nossa IA Ella" },
               { id: "menu:humano", title: "Aguardar atendente" },
             ],
           }).catch(() => {});
         } else {
-          await prov.sendText({ to: msg.from, text: `${intro}\n\n1️⃣ Nossa IA Caroline\n2️⃣ Aguardar atendente` }).catch(() => {});
+          await prov.sendText({ to: msg.from, text: `${intro}\n\n1️⃣ Nossa IA Ella\n2️⃣ Aguardar atendente` }).catch(() => {});
         }
         await db.from("messages").insert({
           organization_id: org, conversation_id: conversationId,

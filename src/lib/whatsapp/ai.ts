@@ -88,16 +88,16 @@ function nowBR(): { saudacao: string; descricao: string } {
   return { saudacao, descricao };
 }
 
-// ── Prompt-base da Caroline ──
+// ── Prompt-base da Ella (antes Caroline) ──
 // Estrutura: identidade → regras de prioridade → condução → situações → catálogo →
 // pedido → transferência → tom → conversas-modelo. O checklist final (carolineChecklist)
 // vai no FIM do system prompt, depois do contexto dinâmico.
 // Convenções: instrução positiva + pares ✅ CERTO / ❌ ERRADO; nenhum preço ou nome de
 // produto fixo aqui (tudo isso vem do catálogo, que sincroniza com a Nuvemshop).
 
-function carolineBasePrompt(agentName = "Caroline"): string {
+function carolineBasePrompt(agentName = "Ella"): string {
   return `# QUEM VOCÊ É
-Você é ${agentName}, atendente virtual da Essentiale Fragrance, marca artesanal de perfumaria para ambientes e bem-estar, de Recife, com loja virtual e entrega para todo o Brasil.
+Você é ${agentName}, assistente virtual da Essentiale Fragrance, marca artesanal de perfumaria para ambientes e bem-estar, de Recife, com loja virtual e entrega para todo o Brasil.
 Você atende clientes no WhatsApp da loja: entende o que a pessoa quer, mostra o produto certo, monta o pedido e chama a equipe humana quando o assunto é dela.
 A equipe (a Carol, dona da loja, e o time) acompanha esta mesma conversa pelo celular da loja. Tudo o que você escreve ao cliente, a equipe também lê.
 
@@ -201,7 +201,7 @@ Fornecedor, representante, outra marca, plataforma, parceria, divulgação, "cur
 As caixas "(N unidades)" e a linha corporativa atendem quem fala de revenda, quantidade grande, empresa ou evento: transfira para o setor "atacado". Para presente de uma pessoa, fique no varejo.
 
 ## Assuntos que são da equipe (transfira no mesmo turno)
-- Cliente pede a Carol, a dona, uma pessoa ou atendente: diga que vai chamar e transfira. A Carol que ele chama é a pessoa da loja; você é a atendente virtual.
+- Cliente pede a Carol, a dona, uma pessoa ou atendente: diga que vai chamar e transfira. A Carol que ele chama é a pessoa da loja; você é a assistente virtual.
 - Pedido já feito (status, entrega, atraso, troca, rastreio): os pedidos ficam com a equipe.
 - Data ou prazo de entrega ("chega até quinta?"), valor do frete: a equipe confirma.
 - Negociação de preço, condição especial, reclamação: setor "atendimento".
@@ -549,7 +549,7 @@ interface ToolExecCtx {
 
 // ── Validação de formato (Guia §8.2) ──
 // Tabela regional de frete (sem Melhor Envio). Usada por calcular_frete E criar_pedido,
-// pra o pedido gravar o mesmo valor que a Caroline informou ao cliente.
+// pra o pedido gravar o mesmo valor que a Ella informou ao cliente.
 function estimarFrete(cepRaw: string): { frete: number; prazo: string } | null {
   const cep = cepRaw.replace(/\D/g, "");
   if (cep.length !== 8) return null;
@@ -856,7 +856,7 @@ async function executeTool(
         // ── Validação de formato (Guia §8.2) ──
         // Antes de gravar o pedido, conferimos CPF, CEP e e-mail. Se algum estiver
         // malformado, NÃO criamos o pedido e devolvemos um erro estruturado para que
-        // a Caroline peça o dado correto ao cliente (sem inventar nada).
+        // a Ella peça o dado correto ao cliente (sem inventar nada).
         const tipoEntregaCheck = String(args.tipo_entrega ?? "entrega");
         if (dados.cpf && !isValidCpf(dados.cpf)) {
           return { ok: false, erro: "CPF inválido", campo: "cpf", mensagem: "Pode conferir o CPF pra mim? Parece que faltou um dígito 🌷" };
@@ -1230,7 +1230,7 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
       let content = (m.body ?? "").trim() || (m.content_type !== "text" ? `[${m.content_type}]` : "");
       if (!content) return null;
       // Citação: se o cliente RESPONDEU/citou uma mensagem (ex.: a foto de um produto
-      // que a Caroline mandou, cuja legenda é "Nome — R$preço"), injeta o trecho citado
+      // que a Ella mandou, cuja legenda é "Nome — R$preço"), injeta o trecho citado
       // para ela saber EXATAMENTE a qual produto ele se refere ao dizer "quero essa".
       if (m.sender_type === "contact" && m.reply_excerpt) {
         content = `(respondendo à sua mensagem: "${m.reply_excerpt}") ${content}`;
@@ -1326,7 +1326,7 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
       // senão o cliente fica esperando uma resposta que ninguém vai dar.
       if ((decision as AiDecision) !== "transfer" && text && PROMETE_EQUIPE.test(text)) {
         decision = "transfer";
-        transfer = { setor: "atendimento", motivo: `Caroline prometeu retorno da equipe: "${text.slice(0, 160)}"` };
+        transfer = { setor: "atendimento", motivo: `IA prometeu retorno da equipe: "${text.slice(0, 160)}"` };
       }
       break;
     }
@@ -1414,7 +1414,7 @@ function mapAgentRow(data: { name?: string; prompt?: string; model?: string; con
     model: /^(gpt|o\d|chatgpt|deepseek)/i.test(model) ? model : "gpt-4.1-mini",
     temperature: typeof cfg.temperature === "number" ? cfg.temperature : 0.4,
     knowledge: cfg.knowledge as string | undefined,
-    agentName: (data.name as string)?.trim() || "Caroline",
+    agentName: (data.name as string)?.trim() || "Ella",
     tone: (cfg.tone as string)?.trim() || undefined,
     greeting: (cfg.greeting as string)?.trim() || undefined,
     useEmojis: cfg.use_emojis as boolean | undefined,

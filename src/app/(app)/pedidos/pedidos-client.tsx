@@ -299,7 +299,7 @@ export function PedidosClient({ orders }: { orders: Order[] }) {
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title="Nenhum pedido encontrado" hint="Os pedidos criados pela Caroline aparecerão aqui." />
+        <EmptyState title="Nenhum pedido encontrado" hint="Os pedidos criados pela Ella aparecerão aqui." />
       ) : (
         <>
           {/* Mobile: cards empilhados */}
