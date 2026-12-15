@@ -563,6 +563,26 @@ export async function persistInbound(messages: InboundMessage[]) {
       if (ag?.restrictToAllowlist && !(await isAiAllowed(db, org, msg.from))) iaLiberada = false;
     }
     if (!fromMe && !isGroup && iaLiberada) {
+      // Menu em TEXTO (canal sem botões): o cliente responde digitando "1"/"2" ou o nome da opção.
+      // Só vale quando a ÚLTIMA mensagem enviada foi o próprio menu (escolha pendente).
+      if (!msg.buttonId && !isNew && msg.contentType !== "image") {
+        const resp = (msg.body ?? "").trim().toLowerCase();
+        if (resp && resp.length <= 40) {
+          const { data: ultimaOut } = await db
+            .from("messages")
+            .select("body, sender_type")
+            .eq("conversation_id", conversationId)
+            .eq("direction", "out")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          const menuPendente = ultimaOut?.sender_type === "bot" && (ultimaOut.body ?? "").trim().endsWith("Como prefere?");
+          if (menuPendente) {
+            if (/^2\D{0,4}$/.test(resp) || /\b(atendente|aguardar|aguardo|humano|humana|pessoa|equipe)\b/.test(resp)) msg.buttonId = "menu:humano";
+            else if (/^1\D{0,4}$/.test(resp) || /\b(ia|ella|virtual)\b/.test(resp)) msg.buttonId = "menu:ia";
+          }
+        }
+      }
       if (msg.buttonId === "menu:humano") {
         await db.from("conversations").update({ status: "queued", ai_enabled: false }).eq("id", conversationId);
         const espera = "Combinado! Já te coloquei na fila 🌷 Com o movimento de fim de ano pode demorar um pouquinho, mas logo alguém te chama.";

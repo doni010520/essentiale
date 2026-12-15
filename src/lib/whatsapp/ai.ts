@@ -186,6 +186,10 @@ A essência de máquina acompanha a máquina ou atende quem pede por ela. Client
 
 ## Foto ou print enviado pelo cliente
 O produto é o que aparece na imagem (leia o nome escrito no print). Busque por esse nome e responda sobre ele, com o preço dele. Imagem sem produto identificável: pergunte o nome do produto.
+Leia o título e a trilha da página no print (ex.: "Início > Natal > Coleção ...") e CONTE as peças da embalagem: caixa com 4 velas é uma coleção de 4, diferente de um produto de 1 vela com as mesmas palavras. Busque pelo nome lido; sem nome legível, busque pelo que se vê (quantidade de peças + palavras escritas) e confirme o nome com o cliente em uma linha.
+Cliente mandou duas ou mais fotos: responda sobre CADA uma no mesmo turno, com o nome e o preço de cada produto.
+✅ CERTO: print de uma caixa com 4 velas → buscar a coleção de 4 velas → "Essa é a Coleção X, com 4 velas, R$ Y."
+❌ ERRADO: responder ao print de uma caixa com 4 velas com um produto de 1 vela; mandar só a foto de um dos produtos e falar apenas do outro.
 
 ## Botões e citações
 - "Ver detalhes (produto: <slug>)": busque pelo slug e responda em 2 ou 3 linhas com o essencial da descrição, o tamanho, o preço e o link da página (campo url).
@@ -529,6 +533,12 @@ const ESSENTIALE_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = TOOL_SCHE
 function norm(s: string): string {
   return (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
+// Termo curto ("fe") ou número ("4") só casa como palavra inteira; os demais casam por trecho.
+function casaTermo(texto: string, termo: string): boolean {
+  if (termo.length <= 2 || /^\d+$/.test(termo)) return new RegExp(`(?<![a-z0-9])${termo}(?![a-z0-9])`).test(texto);
+  return texto.includes(termo);
+}
+
 const BUSCA_STOPWORDS = new Set([
   "de", "da", "do", "com", "para", "pra", "e", "o", "a", "os", "as",
   "um", "uma", "em", "no", "na", "que", "ml", "g",
@@ -649,21 +659,22 @@ async function executeTool(
         if (!args.slug && !args.nome && (pMin || pMax !== Infinity)) rows.sort((a, b) => b.preco_centavos - a.preco_centavos);
 
         if (!args.slug && args.nome) {
-          const termos = norm(String(args.nome)).split(/\s+/).filter((t) => t.length >= 2 && !BUSCA_STOPWORDS.has(t));
+          const termos = norm(String(args.nome)).split(/\s+/).filter((t) => (t.length >= 2 || /^\d+$/.test(t)) && !BUSCA_STOPWORDS.has(t));
           if (termos.length) {
             rows = rows
               .map((p) => {
                 // Nome pesa mais que descrição; nome contendo a frase buscada inteira ganha bônus
                 // (ex.: "luz da palavra" casa a Vela Luz da Palavra, não a Luz de Fé que só cita "palavra").
                 const nomeN = norm(p.nome);
-                const texto = norm(`${p.categoria} ${p.fragrancia ?? ""} ${p.descricao ?? ""}`);
-                let score = termos.reduce((s, t) => s + (nomeN.includes(t) ? 3 : texto.includes(t) ? 1 : 0), 0);
+                const texto = norm(`${p.categoria} ${p.fragrancia ?? ""} ${p.descricao ?? ""} ${Array.isArray(p.caracteristicas) ? p.caracteristicas.join(" ") : ""}`);
+                let score = termos.reduce((s, t) => s + (casaTermo(nomeN, t) ? 4 : casaTermo(texto, t) ? 2 : 0), 0);
                 if (nomeN.includes(norm(String(args.nome)))) score += 10;
                 return { p, score };
               })
               .filter((x) => x.score > 0)
               .sort((a, b) => b.score - a.score)
-              .slice(0, 5)
+              // Busca descritiva (4+ termos, ex.: o que se vê numa foto) devolve mais candidatos.
+              .slice(0, termos.length >= 4 ? 8 : 5)
               .map((x) => x.p);
           } else {
             rows = rows.slice(0, 5);
@@ -1143,8 +1154,8 @@ async function descreverFoto(url: string): Promise<string> {
       messages: [{
         role: "user",
         content: [
-          { type: "text", text: "Foto enviada por cliente de uma loja de velas, difusores e home sprays. Se for print do site, transcreva o NOME do produto e o preço exatamente como aparecem. Se for foto de produto, diga o tipo de produto, formato, cor e qualquer texto escrito nele. Responda em português, em até 3 linhas, só o que dá pra ver." },
-          { type: "image_url", image_url: { url, detail: "low" } },
+          { type: "text", text: "Foto enviada por cliente de uma loja de velas, difusores e home sprays. Se for print do site, transcreva o NOME do produto (título ou trilha da página, mesmo parcialmente coberto) e o preço exatamente como aparecem. Conte quantas peças há na embalagem. Se for foto de produto, diga o tipo de produto, formato, cor e qualquer texto escrito nele. Responda em português, em até 3 linhas, só o que dá pra ver." },
+          { type: "image_url", image_url: { url, detail: "high" } },
         ],
       }],
     });
@@ -1221,7 +1232,7 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
             role: "user",
             content: [
               { type: "text", text: `${txt} Olhe a imagem: identifique o produto pelo NOME escrito nela (print do site) ou pela aparência, e confirme com buscar_produto.` },
-              { type: "image_url", image_url: { url: m.media_url, detail: "low" } },
+              { type: "image_url", image_url: { url: m.media_url, detail: "high" } },
             ],
           };
         }
