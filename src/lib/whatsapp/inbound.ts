@@ -598,35 +598,10 @@ export async function persistInbound(messages: InboundMessage[]) {
         await db.from("conversations").update({ status: "bot", ai_enabled: true }).eq("id", conversationId);
         convStatus = "bot";
         convAiEnabled = true;
-      } else if (isNew && automationActive) {
-        // 1º contato: mostra o menu e NÃO roda a IA neste turno (espera a escolha).
-        // Abertura com saudação + nome do cliente + apresentação da Ella, em linhas
-        // curtas (legível, sem emendar tudo num parágrafo só).
-        const primeiroNome = (contact?.name ?? "").trim().split(/\s+/)[0];
-        const ola = primeiroNome ? `Olá, ${primeiroNome}! ` : "Olá! ";
-        const intro =
-          `${ola}Tudo bem? 🌷\n` +
-          `Sou a Ella, assistente virtual da Essentiale Fragrance. Posso te atender agora ou te passar pra equipe (no fim de ano a equipe pode demorar um pouco).\n\n` +
-          `Como prefere?`;
-        const prov = getProvider(channel as Channel);
-        if (prov.sendButtons) {
-          await prov.sendButtons({
-            to: msg.from,
-            body: intro,
-            buttons: [
-              { id: "menu:ia", title: "Nossa IA Ella" },
-              { id: "menu:humano", title: "Aguardar atendente" },
-            ],
-          }).catch(() => {});
-        } else {
-          await prov.sendText({ to: msg.from, text: `${intro}\n\n1️⃣ Nossa IA Ella\n2️⃣ Aguardar atendente` }).catch(() => {});
-        }
-        await db.from("messages").insert({
-          organization_id: org, conversation_id: conversationId,
-          direction: "out", sender_type: "bot", content_type: "text", body: intro, status: "sent",
-        });
-        continue;
       }
+      // 16/12: o menu de escolha saiu a pedido da loja (quase todos escolhiam atendente).
+      // No 1º contato a Ella atende direto e transfere no impasse ou quando pedem uma pessoa.
+      // O tratamento de "1"/"2" acima fica só para quem recebeu o menu antes da mudança.
     }
 
     // Chatbot: roda só em mensagens recebidas (não nos ecos do próprio número) e
