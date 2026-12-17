@@ -10,7 +10,8 @@ async function getIntegrations(): Promise<Integration[]> {
     return [{ id: "i1", organization_id: "preview", type: "sgp", config: { url: "https://sgp.mvfnet.com.br" }, active: true, created_at: "" }];
   const sb = await createClient();
   const { data } = await sb.from("integrations").select("*").order("created_at");
-  return (data as Integration[]) ?? [];
+  // Só a URL vai para a tela: o config guarda credenciais (ex.: token da Nuvemshop).
+  return ((data as Integration[]) ?? []).map((it) => ({ ...it, config: { url: (it.config as { url?: string })?.url ?? "" } }));
 }
 
 export default async function IntegracoesPage() {
