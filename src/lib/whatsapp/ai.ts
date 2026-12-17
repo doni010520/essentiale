@@ -1314,6 +1314,15 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
       message = response.choices[0].message;
     } catch (e) {
       console.error("[ai] openai error", (e as Error)?.message);
+      // Registra a causa em app_logs (os logs do servidor não ficam acessíveis depois).
+      try {
+        const err = e as { status?: number; code?: string; message?: string };
+        await ctx.db.from("app_logs").insert({
+          level: "error", source: "ai", organization_id: ctx.organizationId,
+          message: `Erro na chamada do modelo: ${String(err?.message ?? e).slice(0, 1500)}`,
+          meta: { status: err?.status ?? null, code: err?.code ?? null, model, step, conversation_id: ctx.conversationId },
+        });
+      } catch { /* log nunca derruba o fluxo */ }
       await ctx.sendToCustomer("Tive um problema técnico. Vou te transferir para uma atendente.");
       return { decision: "transfer", transfer: { setor: "atendimento", motivo: "erro técnico no agente" } };
     }
