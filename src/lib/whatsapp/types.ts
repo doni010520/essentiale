@@ -48,6 +48,8 @@ export interface ChannelProvider {
   getChatInfo?(jid: string): Promise<{ name?: string; image?: string }>;
   /** Baixa/descriptografa uma mídia recebida pelo id da mensagem (UAZAPI). */
   downloadMedia?(externalId: string): Promise<{ url?: string; mimetype?: string; transcription?: string }>;
+  /** Cabeçalhos para baixar uma mídia recebida por URL autenticada (Zernio). */
+  mediaHeaders?(url: string): Record<string, string>;
   /** Reage a uma mensagem com um emoji (string vazia remove a reação). */
   reactMessage?(to: string, externalId: string, emoji: string): Promise<void>;
   /** Edita o texto de uma mensagem enviada. */
