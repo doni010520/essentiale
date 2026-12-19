@@ -1,5 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Channel } from "@/lib/types";
+import { createServiceClient } from "@/lib/supabase/server";
 import type {
   ChannelProvider,
   ConnectResult,
@@ -52,12 +53,35 @@ export class ZernioProvider implements ChannelProvider {
     return text ? (JSON.parse(text) as Record<string, unknown>) : {};
   }
 
+  /** Id da conversa da Zernio com esse número (gravado a cada evento recebido). */
+  private async conversationId(phone: string): Promise<string | null> {
+    const { data } = await createServiceClient()
+      .from("zernio_conversations").select("conversation_id")
+      .eq("account_id", this.accountId).eq("phone", phone).maybeSingle();
+    return (data?.conversation_id as string | undefined) ?? null;
+  }
+
+  /**
+   * Resposta livre: vai na conversa já existente (janela de 24h).
+   * Modelo (`templateName`) ou número sem conversa: abre a conversa pelo número.
+   */
   private async send(to: string, body: Record<string, unknown>): Promise<{ externalId?: string }> {
-    const r = await this.req("/inbox/conversations", {
-      method: "POST",
-      body: JSON.stringify({ accountId: this.accountId, participantId: `+${to.replace(/\D/g, "")}`, ...body }),
-    });
-    const d = (r.data ?? r) as { messageId?: string; platformMessageId?: string };
+    const phone = to.replace(/\D/g, "");
+    const conv = body.templateName ? null : await this.conversationId(phone);
+    const r = conv
+      ? await this.req(`/inbox/conversations/${encodeURIComponent(conv)}/messages`, {
+          method: "POST",
+          body: JSON.stringify({ accountId: this.accountId, ...body }),
+        })
+      : await this.req("/inbox/conversations", {
+          method: "POST",
+          body: JSON.stringify({ accountId: this.accountId, participantId: `+${phone}`, ...body }),
+        });
+    const d = (r.data ?? r) as { messageId?: string; platformMessageId?: string; conversationId?: string };
+    if (!conv && d.conversationId) {
+      await createServiceClient().from("zernio_conversations")
+        .upsert({ account_id: this.accountId, phone, conversation_id: d.conversationId, updated_at: new Date().toISOString() });
+    }
     return { externalId: d.platformMessageId ?? d.messageId };
   }
 
@@ -152,6 +176,14 @@ const TIPO: Record<string, InboundMessage["contentType"]> = {
 
 // A coexistência importa até 6 meses de histórico: mensagem antiga NÃO pode acionar a IA.
 const MAX_IDADE_MS = 15 * 60_000;
+
+/** Par número → id da conversa do evento (para responder dentro da janela de 24h). */
+export function zernioConversationRef(payload: unknown): { phone: string; conversationId: string } | null {
+  const ev = (payload ?? {}) as ZEvent & { message?: { conversationId?: string } };
+  const conversationId = ev.conversation?.id ?? ev.message?.conversationId ?? "";
+  const phone = (ev.conversation?.participantId ?? "").replace(/\D/g, "");
+  return conversationId && phone ? { phone, conversationId } : null;
+}
 
 /** Ids de conta citados no evento (para achar o canal). */
 export function zernioAccountIds(payload: unknown): string[] {

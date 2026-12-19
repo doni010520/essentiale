@@ -1,6 +1,6 @@
 import { NextResponse, after } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
-import { parseZernioWebhook, verifyZernioSignature, zernioAccountIds } from "@/lib/whatsapp/zernio";
+import { parseZernioWebhook, verifyZernioSignature, zernioAccountIds, zernioConversationRef } from "@/lib/whatsapp/zernio";
 import { persistInbound } from "@/lib/whatsapp/inbound";
 
 // Eventos da Zernio (API Oficial em coexistência): mensagens do cliente (message.received)
@@ -40,6 +40,10 @@ export async function POST(request: Request) {
         message: evento || "evento sem nome", meta: { payload: raw.length <= 6000 ? payload : { cortado: raw.slice(0, 3000) } },
       });
       if (!canal?.external_id) return;
+      const ref = zernioConversationRef(payload);
+      if (ref) {
+        await db.from("zernio_conversations").upsert({ account_id: canal.external_id, phone: ref.phone, conversation_id: ref.conversationId, updated_at: new Date().toISOString() });
+      }
       const messages = parseZernioWebhook(payload, canal.external_id);
       if (!messages.length) return;
       // Eco de algo que a própria plataforma enviou (IA/painel): já está gravado com o id
