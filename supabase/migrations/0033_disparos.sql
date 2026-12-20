@@ -30,3 +30,7 @@ create table if not exists disparo_envios (
 create index if not exists disparo_envios_message_id on disparo_envios (message_id);
 alter table disparos enable row level security;
 alter table disparo_envios enable row level security;
+
+-- Modelo com o primeiro nome ({{1}}) e o nome de cada contato; sem nome, o contato recebe o modelo de `templates`.
+alter table disparos add column if not exists template_nome text;
+alter table disparo_envios add column if not exists first_name text;

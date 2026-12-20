@@ -34,20 +34,26 @@ export async function dispararCampanha(db: Db, slug: string): Promise<Record<str
     const zernio = new ZernioProvider(canal as Channel);
     const modelos = await zernio.listTemplates();
     const aceitos = camp.templates as string[];
-    const modelo = aceitos.map((n) => modelos.find((m) => m.name === n && m.status === "APPROVED")).find(Boolean);
-    if (!modelo) return { ok: true, motivo: "modelo ainda não aprovado", status: modelos.filter((m) => aceitos.includes(m.name)), pendentes };
+    const aprovado = (n: string | null | undefined) => (n ? modelos.find((m) => m.name === n && m.status === "APPROVED") : undefined);
+    // Quem tem primeiro nome recebe o modelo com nome; empresas e nomes incertos, o modelo sem nome.
+    const comNome = aprovado(camp.template_nome as string | null);
+    const semNome = aceitos.map((n) => aprovado(n)).find(Boolean);
+    if (!comNome && !semNome) return { ok: true, motivo: "modelo ainda não aprovado", status: modelos.filter((m) => aceitos.includes(m.name) || m.name === camp.template_nome), pendentes };
 
     if (!camp.started_at) await db.from("disparos").update({ started_at: new Date().toISOString() }).eq("slug", slug);
-    await log(db, camp.organization_id, "info", `Disparo iniciado: ${slug}`, { modelo: modelo.name, pendentes });
+    await log(db, camp.organization_id, "info", `Disparo iniciado: ${slug}`, { comNome: comNome?.name ?? null, semNome: semNome?.name ?? null, pendentes });
 
-    const { data: fila } = await db.from("disparo_envios").select("id, phone").eq("campaign", slug).eq("status", "pending").order("ord");
+    const { data: fila } = await db.from("disparo_envios").select("id, phone, first_name").eq("campaign", slug).eq("status", "pending").order("ord");
     let enviados = 0, falhas = 0, seguidas = 0;
     for (const item of fila ?? []) {
+      const primeiro = (item.first_name as string | null)?.trim();
+      const modelo = primeiro ? comNome : semNome;
+      if (!modelo) continue; // o modelo deste contato ainda não foi aprovado: fica pendente
       // Reserva: só segue quem conseguiu trocar pending -> sending.
       const { data: meu } = await db.from("disparo_envios").update({ status: "sending", template: modelo.name }).eq("id", item.id).eq("status", "pending").select("id");
       if (!meu?.length) continue;
       try {
-        const r = await zernio.sendTemplate({ to: item.phone, name: modelo.name, language: modelo.language || "pt_BR" });
+        const r = await zernio.sendTemplate({ to: item.phone, name: modelo.name, language: modelo.language || "pt_BR", components: primeiro ? [primeiro] : undefined });
         await db.from("disparo_envios").update({ status: "sent", message_id: r.externalId ?? null, sent_at: new Date().toISOString() }).eq("id", item.id);
         enviados++; seguidas = 0;
       } catch (e) {
@@ -64,8 +70,8 @@ export async function dispararCampanha(db: Db, slug: string): Promise<Record<str
     }
     const { count: resto } = await db.from("disparo_envios").select("id", { count: "exact", head: true }).eq("campaign", slug).eq("status", "pending");
     if (!resto) await db.from("disparos").update({ finished_at: new Date().toISOString() }).eq("slug", slug);
-    await log(db, camp.organization_id, "info", `Disparo concluído: ${slug}`, { modelo: modelo.name, enviados, falhas });
-    return { ok: true, enviados, falhas, modelo: modelo.name };
+    await log(db, camp.organization_id, "info", `Disparo concluído: ${slug}`, { enviados, falhas, pendentes: resto ?? 0 });
+    return { ok: true, enviados, falhas, pendentes: resto ?? 0 };
   } finally {
     rodando.delete(slug);
   }
