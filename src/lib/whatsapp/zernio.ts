@@ -126,6 +126,13 @@ export class ZernioProvider implements ChannelProvider {
     });
   }
 
+  /** Modelos de mensagem da conta com o status na Meta (PENDING, APPROVED, REJECTED...). */
+  async listTemplates(): Promise<{ name: string; status: string; language: string }[]> {
+    const r = await this.req(`/whatsapp/templates?accountId=${encodeURIComponent(this.accountId)}`);
+    const t = (r.templates ?? (r.data as Record<string, unknown> | undefined)?.templates ?? []) as Record<string, unknown>[];
+    return t.map((x) => ({ name: String(x.name ?? ""), status: String(x.status ?? "").toUpperCase(), language: String(x.language ?? "") }));
+  }
+
   /** A mídia do WhatsApp vem por URL autenticada da Zernio (e expira): mandar o token ao baixar. */
   mediaHeaders(url: string): Record<string, string> {
     try {

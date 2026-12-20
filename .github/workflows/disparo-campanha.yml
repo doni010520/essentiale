@@ -1,0 +1,18 @@
+name: Disparo de campanha
+
+# A cada 10 minutos: se o modelo já foi aprovado pela Meta e está na janela de horário,
+# o sistema envia para quem ainda está pendente. Sem pendentes, não faz nada.
+on:
+  schedule:
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  disparo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Acionar o disparo
+        env:
+          DISPARO_URL: ${{ secrets.DISPARO_URL }}
+        run: curl -fsS --max-time 60 "$DISPARO_URL"

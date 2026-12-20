@@ -2,6 +2,7 @@ import { NextResponse, after } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { parseZernioWebhook, verifyZernioSignature, zernioAccountIds, zernioConversationRef } from "@/lib/whatsapp/zernio";
 import { persistInbound } from "@/lib/whatsapp/inbound";
+import { campanhasAtivas, dispararCampanha, registrarStatusCampanha } from "@/lib/campanha";
 
 // Eventos da Zernio (API Oficial em coexistência): mensagens do cliente (message.received)
 // e respostas da equipe pelo celular (message.sent). Responde na hora e processa depois.
@@ -40,6 +41,12 @@ export async function POST(request: Request) {
         message: evento || "evento sem nome", meta: { payload: raw.length <= 6000 ? payload : { cortado: raw.slice(0, 3000) } },
       });
       if (!canal?.external_id) return;
+      // Disparo de campanha: entrega/leitura/falha por contato, e saída automática quando a Meta aprova o modelo.
+      if (/^message\.(delivered|read|failed)$/.test(evento)) await registrarStatusCampanha(db, evento, payload);
+      if (evento === "whatsapp.template.status_updated") {
+        for (const slug of await campanhasAtivas(db)) await dispararCampanha(db, slug);
+        return;
+      }
       const ref = zernioConversationRef(payload);
       if (ref) {
         await db.from("zernio_conversations").upsert({ account_id: canal.external_id, phone: ref.phone, conversation_id: ref.conversationId, updated_at: new Date().toISOString() });
