@@ -46,9 +46,11 @@ export async function dispararCampanha(db: Db, slug: string): Promise<Record<str
     const { data: fila } = await db.from("disparo_envios").select("id, phone, first_name").eq("campaign", slug).eq("status", "pending").order("ord");
     let enviados = 0, falhas = 0, seguidas = 0;
     for (const item of fila ?? []) {
-      const primeiro = (item.first_name as string | null)?.trim();
+      // Sai pelo que estiver aprovado: com nome para quem tem primeiro nome, senão o modelo sem nome.
+      const nome = (item.first_name as string | null)?.trim();
+      const primeiro = nome && comNome ? nome : undefined;
       const modelo = primeiro ? comNome : semNome;
-      if (!modelo) continue; // o modelo deste contato ainda não foi aprovado: fica pendente
+      if (!modelo) continue; // sem primeiro nome e só o modelo com nome aprovado: fica pendente
       // Reserva: só segue quem conseguiu trocar pending -> sending.
       const { data: meu } = await db.from("disparo_envios").update({ status: "sending", template: modelo.name }).eq("id", item.id).eq("status", "pending").select("id");
       if (!meu?.length) continue;
