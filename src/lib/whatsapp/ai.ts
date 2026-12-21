@@ -46,6 +46,8 @@ export interface AiAgentConfig {
   voice?: string;
   executeActions: boolean;
   restrictToAllowlist: boolean;
+  /** Números que a IA nunca responde (equipe/família da loja). */
+  ignoreNumbers?: string[];
 }
 
 export type AiDecision = "wait" | "transfer" | "done";
@@ -159,6 +161,11 @@ Produto ou opção com "(sem estoque no site)", "esgotado no site" ou disponivel
 
 ## Busca vazia
 Busca que volta vazia significa termo de busca ruim. Tente um termo mais simples (só "difusor", só "vela") ou use listar_catalogo. Se depois disso o produto continuar fora da busca, é caso da regra 3: a equipe confirma.
+
+## Cliente descreve o produto por um detalhe
+Cliente conta como era o produto ("cada vela com uma palavra diferente", "a que vem numa latinha dourada", "a que vi no evento"): faça buscar_produto usando o próprio detalhe como termo (ex.: nome "palavra", nome "latinha") e mostre o que casar. A transferência fica para quando essa busca também voltar sem o produto.
+✅ CERTO: "velas com uma palavra diferente cada" → buscar_produto nome "palavra" → mostrar a Vela Luz da Palavra com foto e preço.
+❌ ERRADO: transferir para a equipe sem antes buscar pelo detalhe que o cliente descreveu.
 
 ## Cliente desistindo
 Cliente agradecendo e indo embora porque ficou sem o que queria ("queria mesmo essas", "obrigada mesmo assim", "vou procurar em outro lugar"): transfira antes da despedida, com o que ele queria, e diga que a equipe vai ver uma solução pra ele.
@@ -1449,6 +1456,7 @@ function mapAgentRow(data: { name?: string; prompt?: string; model?: string; con
     voice: (cfg.voice as string)?.trim() || undefined,
     executeActions: cfg.execute_actions !== false,
     restrictToAllowlist: cfg.restrict_to_allowlist !== false,
+    ignoreNumbers: Array.isArray(cfg.ignore_numbers) ? (cfg.ignore_numbers as unknown[]).map(String) : [],
   };
 }
 
@@ -1458,6 +1466,45 @@ export function basePromptPreview(agentName?: string): string {
 }
 
 /** Verifica se um número está na allowlist de atendimento por IA. */
+/** Variantes de um número BR com e sem o 9º dígito. */
+function phoneVariants(phone: string): Set<string> {
+  const digits = (phone || "").replace(/\D+/g, "");
+  const variants = new Set([digits]);
+  const m = digits.match(/^(55)(\d{2})(\d+)$/);
+  if (m) {
+    const [, pais, ddd, resto] = m;
+    if (resto.length === 9 && resto.startsWith("9")) variants.add(`${pais}${ddd}${resto.slice(1)}`);
+    else if (resto.length === 8) variants.add(`${pais}${ddd}9${resto}`);
+  }
+  return variants;
+}
+
+/**
+ * Números que a IA nunca responde (equipe e família da loja que escrevem no número da loja).
+ * Config do agente: config.ignore_numbers = ["5581...", ...].
+ */
+export function isAiIgnored(agent: AiAgentConfig | null, phone: string): boolean {
+  const list = (agent?.ignoreNumbers ?? []).map((p) => p.replace(/\D+/g, "")).filter(Boolean);
+  if (!list.length) return false;
+  const v = phoneVariants(phone);
+  return list.some((p) => v.has(p));
+}
+
+/**
+ * Resposta automática do WhatsApp Business do OUTRO lado (ausência, saudação de empresa,
+ * "agradecemos seu contato, em breve retornaremos"). Chega quando a loja manda campanha.
+ * A mensagem fica registrada; a IA não responde a robô.
+ */
+export function isAutoReplyText(body: string | null | undefined): boolean {
+  if (!body) return false;
+  const t = body.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+  if (/aviso de ausencia|mensagem automatica|resposta automatica|auto-?reply|i'?m (currently )?(traveling|out of (the )?office)|get back to you/.test(t)) return true;
+  const agradece = /(agradec\w*|obrigad[oa]|thank you|thanks)( (pela|pelo|por|for))?( (o|a|seu|sua|your))* (seu |sua )?(contato|mensagem|message|contacting)/.test(t)
+    || /(receber|recebemos) (o |a )?(seu|sua) (contato|mensagem)/.test(t);
+  const ausente = /(indisponive|nao estamos disponive|ausente|em breve (retorn|respond)|retornaremos|retorno na sequencia|assim que possivel|horario de atendimento|como podemos (te |lhe )?ajudar|seja (muito )?bem[- ]?vind|entraremos em contato)/.test(t);
+  return agradece && ausente;
+}
+
 export async function isAiAllowed(db: DB, orgId: string, phone: string): Promise<boolean> {
   const digits = (phone || "").replace(/\D+/g, "");
   if (!digits) return false;

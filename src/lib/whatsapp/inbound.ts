@@ -6,7 +6,7 @@ import { rehostImageUrl } from "./avatar";
 import { runChatbot } from "./chatbot";
 import { getProvider } from "./index";
 import { logEvent } from "@/lib/log";
-import { getAiAgent, isAiAllowed } from "./ai";
+import { getAiAgent, isAiAllowed, isAiIgnored, isAutoReplyText } from "./ai";
 
 // Cache de participantes por grupo (5 min) para resolver menções sem bater toda hora.
 const groupPartsCache = new Map<string, { at: number; parts: { phone: string; lid: string }[] }>();
@@ -561,6 +561,13 @@ export async function persistInbound(messages: InboundMessage[]) {
     if (!fromMe && !isGroup) {
       const ag = await getAiAgent(db, org, channel.id);
       if (ag?.restrictToAllowlist && !(await isAiAllowed(db, org, msg.from))) iaLiberada = false;
+      // Equipe/família da loja escrevendo no número da loja: a IA fica quieta.
+      if (isAiIgnored(ag, msg.from)) iaLiberada = false;
+      // Resposta automática do outro lado (ausência, "agradecemos seu contato"): registra e segue sem IA.
+      if (iaLiberada && isAutoReplyText(body)) {
+        iaLiberada = false;
+        void logEvent("info", "ia", "Resposta automática do contato: IA não respondeu", { conversationId, trecho: (body ?? "").slice(0, 120) }, org);
+      }
     }
     if (!fromMe && !isGroup && iaLiberada) {
       // Menu em TEXTO (canal sem botões): o cliente responde digitando "1"/"2" ou o nome da opção.
