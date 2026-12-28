@@ -2,8 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis,
-  CartesianGrid, Tooltip, BarChart,
+  ResponsiveContainer, Bar, XAxis, YAxis, CartesianGrid, Tooltip, BarChart,
 } from "recharts";
 import {
   Clock, MessageSquareReply, ShoppingBag, UserCheck, Star, Send,
@@ -45,14 +44,15 @@ export function RelatoriosClient({ report }: { report: KpiReport }) {
     router.push(`?${params.toString()}`);
   }
 
-  const { volume, firstResponse, responseRate, conversion, handoff, csat, reactivation } = report;
+  const { volume, firstResponse, responseRate, ella, pedidos, csat, disparos } = report;
+  const taxa = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "—");
 
   return (
     <div className="space-y-5 pb-4">
       {/* Filtro de período */}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <p className="text-sm text-ink-soft">
-          Indicadores de sucesso · últimos {report.periodDays} dias
+          Últimos {report.periodDays} dias · atendimento = cliente escreve depois de 3h ou mais sem conversa
         </p>
         <div className="flex w-full gap-1 rounded-lg bg-gray-100 p-0.5 text-sm sm:w-auto">
           {PERIODS.map((p) => (
@@ -71,14 +71,14 @@ export function RelatoriosClient({ report }: { report: KpiReport }) {
       </div>
 
       {/* Resumo de volume */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <VolumeCard label="Conversas" value={volume.conversations.toLocaleString("pt-BR")} />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <VolumeCard label="Atendimentos" value={volume.atendimentos.toLocaleString("pt-BR")} />
+        <VolumeCard label="Clientes que conversaram" value={volume.conversations.toLocaleString("pt-BR")} />
         <VolumeCard label="Contatos novos" value={volume.contacts.toLocaleString("pt-BR")} />
-        <VolumeCard label="Pedidos" value={volume.orders.toLocaleString("pt-BR")} />
-        <VolumeCard label="Receita" value={brl(volume.revenueCentavos)} accent="text-brand" />
+        <VolumeCard label="Mensagens de clientes" value={volume.msgsCliente.toLocaleString("pt-BR")} />
+        <VolumeCard label="Encerradas" value={volume.encerradas.toLocaleString("pt-BR")} />
       </div>
 
-      {/* KPIs principais */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {/* 1) Tempo de 1ª resposta */}
         <KpiCard
@@ -93,77 +93,79 @@ export function RelatoriosClient({ report }: { report: KpiReport }) {
             <>
               <Big value={fmtDuration(firstResponse.medianSeconds)} suffix="mediana" />
               <ul className="mt-2 space-y-0.5 text-xs text-ink-soft">
-                <li>Média: <span className="font-medium text-ink">{fmtDuration(firstResponse.avgSeconds)}</span></li>
-                <li>Dentro da meta: <span className="font-medium text-ink">{firstResponse.withinTargetPct ?? 0}%</span></li>
-                <li>Amostra: {firstResponse.sample} conversas</li>
+                <li>Quando a Ella responde: <span className="font-medium text-ink">{fmtDuration(firstResponse.ellaMedianSeconds)}</span> ({firstResponse.ellaSample})</li>
+                <li>Quando a equipe responde: <span className="font-medium text-ink">{fmtDuration(firstResponse.equipeMedianSeconds)}</span> ({firstResponse.equipeSample})</li>
+                <li>Respondidos em até 1 min: <span className="font-medium text-ink">{firstResponse.withinTargetPct ?? 0}%</span></li>
               </ul>
             </>
           )}
         </KpiCard>
 
-        {/* 2) Taxa de resposta a leads */}
+        {/* 2) Taxa de resposta */}
         <KpiCard
           icon={<MessageSquareReply size={18} />}
-          title="Taxa de resposta a leads"
+          title="Atendimentos respondidos"
           meta="meta 100%"
           metaOk={responseRate.pct === 100}
         >
-          {responseRate.conversations === 0 ? (
+          {responseRate.atendimentos === 0 ? (
             <NoData />
           ) : (
             <>
-              <Big value={`${responseRate.pct ?? 0}%`} suffix="responderam" />
+              <Big value={`${responseRate.pct ?? 0}%`} suffix="respondidos" />
               <ProgressBar pct={responseRate.pct ?? 0} />
               <p className="mt-2 text-xs text-ink-soft">
-                {responseRate.answered} de {responseRate.conversations} conversas com resposta
+                {responseRate.answered} de {responseRate.atendimentos} atendimentos tiveram resposta
               </p>
             </>
           )}
         </KpiCard>
 
-        {/* 3) Conversão lead → pedido */}
-        <KpiCard
-          icon={<ShoppingBag size={18} />}
-          title="Conversão lead → pedido"
-          meta="funil simples"
-        >
-          {conversion.conversations === 0 ? (
-            <NoData />
+        {/* 3) Ella */}
+        <KpiCard icon={<UserCheck size={18} />} title="Ella (IA)" meta="atendimento automático">
+          {ella.atendeu === 0 ? (
+            <NoData label="A Ella não atendeu no período" />
           ) : (
             <>
-              <Big value={`${conversion.pct ?? 0}%`} suffix={`${conversion.orders} pedidos`} />
-              <FunnelBars
-                steps={[
-                  { label: "Conversas", value: conversion.conversations },
-                  { label: "Com pedido", value: conversion.withOrder },
-                ]}
-              />
+              <Big value={ella.atendeu.toLocaleString("pt-BR")} suffix="atendimentos com a Ella" />
+              <ul className="mt-2 space-y-0.5 text-xs text-ink-soft">
+                <li>Conduzidos só pela Ella: <span className="font-medium text-ink">{ella.soElla}</span></li>
+                <li>Passados para a equipe: <span className="font-medium text-ink">{ella.transferencias}</span> ({ella.pctTransferencia ?? 0}%)</li>
+              </ul>
             </>
           )}
         </KpiCard>
 
-        {/* 4) Handoff */}
-        <KpiCard
-          icon={<UserCheck size={18} />}
-          title="Handoff para humano"
-          meta="transferências"
-        >
-          {handoff.count === 0 ? (
-            <NoData label="Nenhuma transferência no período" />
+        {/* 4) Disparos */}
+        <KpiCard icon={<Send size={18} />} title="Disparos" meta="API oficial">
+          {disparos.enviados + disparos.falhas === 0 ? (
+            <NoData label="Nenhum disparo no período" />
           ) : (
             <>
-              <Big value={handoff.count.toLocaleString("pt-BR")} suffix="conversas" />
-              <p className="mt-2 text-xs text-ink-soft">
-                {handoff.pct ?? 0}% das conversas foram atribuídas a um atendente/departamento
-              </p>
+              <Big value={disparos.entregues.toLocaleString("pt-BR")} suffix="entregues" />
+              <ul className="mt-2 space-y-0.5 text-xs text-ink-soft">
+                <li>Lidos: <span className="font-medium text-ink">{disparos.lidos}</span> ({taxa(disparos.lidos, disparos.entregues)} dos entregues)</li>
+                <li>Falhas: <span className="font-medium text-ink">{disparos.falhas}</span></li>
+                {disparos.campanhas.map((c) => (
+                  <li key={c.nome}>{c.nome}: {c.entregues} entregues, {c.lidos} lidos</li>
+                ))}
+              </ul>
             </>
           )}
         </KpiCard>
 
-        {/* 5) CSAT pós-entrega */}
+        {/* 5) Pedidos registrados pela Ella */}
+        <KpiCard icon={<ShoppingBag size={18} />} title="Pedidos pelo WhatsApp" meta="registrados pela Ella">
+          <Big value={pedidos.count.toLocaleString("pt-BR")} suffix={pedidos.count ? brl(pedidos.revenueCentavos) : "pedidos"} />
+          <p className="mt-2 text-xs text-ink-soft">
+            Conta só os pedidos que a Ella registrou. As vendas do site e as fechadas pela equipe ficam na Nuvemshop, que ainda não está ligada ao sistema.
+          </p>
+        </KpiCard>
+
+        {/* 6) CSAT */}
         <KpiCard
           icon={<Star size={18} />}
-          title="CSAT pós-entrega"
+          title="Satisfação"
           meta="meta ≥ 4,7"
           metaOk={csat.avg != null && csat.avg >= 4.7}
         >
@@ -182,10 +184,7 @@ export function RelatoriosClient({ report }: { report: KpiReport }) {
                   return (
                     <div key={d.note} className="flex-1 text-center">
                       <div className="mx-auto mb-1 flex h-16 w-full max-w-[34px] items-end overflow-hidden rounded-t bg-gray-100">
-                        <div
-                          className="w-full rounded-t bg-brand transition-all"
-                          style={{ height: `${(d.count / max) * 100}%` }}
-                        />
+                        <div className="w-full rounded-t bg-brand transition-all" style={{ height: `${(d.count / max) * 100}%` }} />
                       </div>
                       <p className="text-[11px] font-medium text-ink">{d.note}★</p>
                       <p className="text-[10px] text-ink-soft">{d.count}</p>
@@ -196,78 +195,25 @@ export function RelatoriosClient({ report }: { report: KpiReport }) {
             </>
           )}
         </KpiCard>
-
-        {/* 6) Reativação por disparo */}
-        <KpiCard
-          icon={<Send size={18} />}
-          title="Reativação por disparo"
-          meta="followups + campanhas"
-        >
-          {!reactivation.hasData ? (
-            <NoData label="Sem dados de disparo ainda" />
-          ) : (
-            <>
-              <Big value={reactivation.followupsSent.toLocaleString("pt-BR")} suffix="followups enviados" />
-              <ul className="mt-2 space-y-0.5 text-xs text-ink-soft">
-                <li>Campanhas ativas/concluídas: <span className="font-medium text-ink">{reactivation.campaignsRun}</span></li>
-                <li>Mensagens de campanha enviadas: <span className="font-medium text-ink">{reactivation.campaignMessagesSent.toLocaleString("pt-BR")}</span></li>
-              </ul>
-            </>
-          )}
-        </KpiCard>
       </div>
 
-      {/* Série diária: conversas × pedidos × receita */}
+      {/* Série diária: quem respondeu cada atendimento */}
       <Card>
-        <h3 className="mb-3 text-sm font-semibold text-ink">Conversas e pedidos por dia</h3>
+        <h3 className="mb-3 text-sm font-semibold text-ink">Atendimentos por dia</h3>
         <div className="w-full min-w-0">
-        <ResponsiveContainer width="100%" height={280}>
-          <ComposedChart data={report.byDay}>
-            <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-            <XAxis dataKey="date" tick={{ fontSize: 11, fill: INK_SOFT }} />
-            <YAxis yAxisId="left" tick={{ fontSize: 11, fill: INK_SOFT }} allowDecimals={false} />
-            <YAxis
-              yAxisId="right"
-              orientation="right"
-              tick={{ fontSize: 11, fill: INK_SOFT }}
-              tickFormatter={(v) => brl(Number(v)).replace("R$", "").trim()}
-            />
-            <Tooltip
-              formatter={(value, name) =>
-                name === "Receita" ? brl(Number(value)) : String(value)
-              }
-            />
-            <Bar yAxisId="left" dataKey="conversations" name="Conversas" fill={BRAND_SOFT} radius={[3, 3, 0, 0]} />
-            <Bar yAxisId="left" dataKey="orders" name="Pedidos" fill={BRAND} radius={[3, 3, 0, 0]} />
-            <Line yAxisId="right" type="monotone" dataKey="revenueCentavos" name="Receita" stroke="#8b5cf6" strokeWidth={2} dot={false} />
-          </ComposedChart>
-        </ResponsiveContainer>
-        </div>
-      </Card>
-
-      {/* Funil de conversão (gráfico) */}
-      {conversion.conversations > 0 && (
-        <Card>
-          <h3 className="mb-3 text-sm font-semibold text-ink">Funil: conversas → pedido</h3>
-          <div className="w-full min-w-0">
-          <ResponsiveContainer width="100%" height={140}>
-            <BarChart
-              layout="vertical"
-              data={[
-                { name: "Conversas", value: conversion.conversations },
-                { name: "Com pedido", value: conversion.withOrder },
-              ]}
-              margin={{ left: 20 }}
-            >
-              <XAxis type="number" tick={{ fontSize: 11, fill: INK_SOFT }} allowDecimals={false} />
-              <YAxis type="category" dataKey="name" tick={{ fontSize: 12, fill: INK_SOFT }} width={90} />
+          <ResponsiveContainer width="100%" height={280}>
+            <BarChart data={report.byDay}>
+              <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: INK_SOFT }} />
+              <YAxis tick={{ fontSize: 11, fill: INK_SOFT }} allowDecimals={false} />
               <Tooltip />
-              <Bar dataKey="value" fill={BRAND} radius={[0, 4, 4, 0]} />
+              <Bar dataKey="ella" name="Ella respondeu" stackId="a" fill={BRAND} />
+              <Bar dataKey="equipe" name="Equipe respondeu" stackId="a" fill={BRAND_SOFT} />
+              <Bar dataKey="semResposta" name="Sem resposta" stackId="a" fill="#f59e0b" radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
-          </div>
-        </Card>
-      )}
+        </div>
+      </Card>
     </div>
   );
 }
@@ -328,25 +274,6 @@ function ProgressBar({ pct }: { pct: number }) {
   return (
     <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-gray-100">
       <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${Math.min(100, pct)}%` }} />
-    </div>
-  );
-}
-
-function FunnelBars({ steps }: { steps: { label: string; value: number }[] }) {
-  const max = Math.max(1, ...steps.map((s) => s.value));
-  return (
-    <div className="mt-3 space-y-2">
-      {steps.map((s) => (
-        <div key={s.label}>
-          <div className="mb-0.5 flex justify-between text-xs text-ink-soft">
-            <span>{s.label}</span>
-            <span className="font-medium text-ink">{s.value}</span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100">
-            <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${(s.value / max) * 100}%` }} />
-          </div>
-        </div>
-      ))}
     </div>
   );
 }

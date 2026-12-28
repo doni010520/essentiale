@@ -134,6 +134,20 @@ async function vigiarCanais(db: Db) {
   }
 }
 
+/**
+ * Encerra sem mandar nada ao cliente as conversas paradas há 48h (em andamento ou com a Ella).
+ * Ninguém encerra pelo painel (a equipe responde pelo celular), então sem isso "em andamento"
+ * acumulava conversas de semanas. Se o cliente escrever de novo, a mesma conversa reabre.
+ * Conversas na fila com o cliente por último ficam: são clientes sem resposta.
+ */
+async function encerrarParadas(db: Db) {
+  const limite = new Date(Date.now() - 48 * 3_600_000).toISOString();
+  const { data } = await db.from("conversations").update({ status: "closed", closed_at: new Date().toISOString() })
+    .in("status", ["open", "bot"]).lt("last_message_at", limite).select("id, organization_id");
+  const n = (data ?? []).length;
+  if (n) void logEvent("info", "vigia", `${n} conversas paradas há 48h encerradas sem mensagem ao cliente`, {}, (data as { organization_id: string }[])[0].organization_id);
+}
+
 let ultimoSinal = 0;
 
 /** Uma passada do vigia (chamada a cada 3 min pelo instrumentation). */
@@ -148,6 +162,7 @@ export async function rodarVigia() {
   const tarefas: [string, () => Promise<unknown>][] = [
     ["canais", () => vigiarCanais(db)],
     ["fila", () => vigiarFila(db)],
+    ["encerrar paradas", () => encerrarParadas(db)],
     ["varredura", async () => (await import("@/lib/whatsapp/varredura")).recuperarMensagensPerdidas()],
   ];
   for (const [nome, fn] of tarefas) {

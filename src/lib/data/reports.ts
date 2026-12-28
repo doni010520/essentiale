@@ -43,54 +43,52 @@ export async function getReportData(): Promise<ReportData> {
   if (PREVIEW_MODE) return mockReport();
   const sb = await createClient();
 
-  const [{ data: convs }, { data: channels }, { data: depts }] = await Promise.all([
-    sb.from("conversations").select("status, channel_id, department_id, created_at").limit(2000),
+  // Contagens exatas no banco (antes vinham de uma lista cortada em 1.000 linhas).
+  const contar = (status?: string) => {
+    const q = sb.from("conversations").select("id", { count: "exact", head: true });
+    return status ? q.eq("status", status) : q;
+  };
+  const [all, open, queued, bot, closed, { data: channels }, { data: depts }] = await Promise.all([
+    contar(), contar("open"), contar("queued"), contar("bot"), contar("closed"),
     sb.from("channels").select("id, name"),
     sb.from("departments").select("id, name"),
   ]);
+  const totals = { all: all.count ?? 0, open: open.count ?? 0, queued: queued.count ?? 0, bot: bot.count ?? 0, closed: closed.count ?? 0 };
 
-  const rows = convs ?? [];
-  const chName = new Map((channels ?? []).map((c) => [c.id, c.name]));
-  const deptName = new Map((depts ?? []).map((d) => [d.id, d.name]));
-
-  const totals = { all: rows.length, open: 0, queued: 0, bot: 0, closed: 0 };
-  const byStatusMap: Record<string, number> = {};
+  // Distribuições: conversas com movimento nos últimos 14 dias, por canal e setor.
+  const desde = new Date(Date.now() - 14 * 86400000).toISOString();
+  const rows = await todas<{ status: string; channel_id: string; department_id: string | null; last_message_at: string | null }>((de, ate) =>
+    sb.from("conversations").select("status, channel_id, department_id, last_message_at").gte("last_message_at", desde).range(de, ate));
+  const chName = new Map((channels ?? []).map((c: { id: string; name: string }) => [c.id, c.name]));
+  const deptName = new Map((depts ?? []).map((d: { id: string; name: string }) => [d.id, d.name]));
   const byChannelMap: Record<string, number> = {};
   const byDeptMap: Record<string, number> = {};
   const byDayMap: Record<string, number> = {};
-
-  // últimos 14 dias
   const days: string[] = [];
   for (let i = 13; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400000);
-    const key = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const key = dayKey(new Date(Date.now() - i * 86400000));
     days.push(key);
     byDayMap[key] = 0;
   }
-
   for (const r of rows) {
-    if (r.status in totals) (totals as Record<string, number>)[r.status]++;
-    byStatusMap[STATUS_LABEL[r.status] ?? r.status] = (byStatusMap[STATUS_LABEL[r.status] ?? r.status] ?? 0) + 1;
     const cn = chName.get(r.channel_id) ?? "Sem canal";
     byChannelMap[cn] = (byChannelMap[cn] ?? 0) + 1;
     if (r.department_id) {
       const dn = deptName.get(r.department_id) ?? "Outro";
       byDeptMap[dn] = (byDeptMap[dn] ?? 0) + 1;
     }
-    if (r.created_at) {
-      const d = new Date(r.created_at);
-      const key = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+    if (r.last_message_at) {
+      const key = dayKey(new Date(r.last_message_at));
       if (key in byDayMap) byDayMap[key]++;
     }
   }
-
   const topN = (m: Record<string, number>, n = 6) =>
     Object.entries(m).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, n);
 
   return {
     totals,
     byDay: days.map((date) => ({ date, total: byDayMap[date] })),
-    byStatus: topN(byStatusMap),
+    byStatus: (Object.keys(STATUS_LABEL) as (keyof typeof totals)[]).map((k) => ({ name: STATUS_LABEL[k], value: totals[k] })),
     byChannel: topN(byChannelMap),
     byDepartment: topN(byDeptMap),
   };
@@ -171,315 +169,259 @@ export async function getCsatReport(): Promise<CsatReport[]> {
 
 export type PeriodDays = 7 | 30 | 90;
 
-/** Pacote completo de KPIs do painel de relatórios. */
+/**
+ * Pacote de indicadores do painel de relatórios.
+ *
+ * "Atendimento" = cliente escreve depois de 3h ou mais sem conversa (ou pela primeira vez).
+ * Um mesmo contato pode ter vários atendimentos no período. É a unidade usada para tempo de
+ * resposta, taxa de resposta e quem atendeu (Ella ou equipe), porque a conversa é um fio só
+ * por cliente e a data de criação dela não diz quando ele voltou.
+ */
 export interface KpiReport {
   periodDays: PeriodDays;
-  /** Resumo de volume no período. */
   volume: {
+    /** Conversas com alguma mensagem no período. */
     conversations: number;
+    atendimentos: number;
     contacts: number;
-    orders: number;
-    revenueCentavos: number;
+    msgsCliente: number;
+    /** Conversas encerradas no período. */
+    encerradas: number;
   };
-  /** 1) Tempo de 1ª resposta (meta < 1 min). */
   firstResponse: {
     medianSeconds: number | null;
     avgSeconds: number | null;
     sample: number;
-    /** % de 1as respostas dentro da meta (< 60s). */
     withinTargetPct: number | null;
+    ellaMedianSeconds: number | null;
+    ellaSample: number;
+    equipeMedianSeconds: number | null;
+    equipeSample: number;
   };
-  /** 2) Taxa de resposta a leads (meta 100%). */
-  responseRate: {
-    conversations: number;
-    answered: number;
-    pct: number | null;
+  responseRate: { atendimentos: number; answered: number; pct: number | null };
+  ella: {
+    /** Atendimentos em que a Ella respondeu. */
+    atendeu: number;
+    /** Atendimentos que a Ella conduziu sem mensagem da equipe. */
+    soElla: number;
+    /** Transferências da Ella para a equipe no período. */
+    transferencias: number;
+    pctTransferencia: number | null;
   };
-  /** 3) Conversão lead → pedido. */
-  conversion: {
-    conversations: number;
-    withOrder: number;
-    orders: number;
-    pct: number | null;
-  };
-  /** 4) Handoff — conversas transferidas para humano. */
-  handoff: {
+  pedidos: {
+    /** Pedidos registrados pela Ella no WhatsApp (sem cancelados e sem valor zero). */
     count: number;
+    revenueCentavos: number;
+    conversasComPedido: number;
     pct: number | null;
   };
-  /** 5) CSAT pós-entrega (meta ≥ 4,7). */
-  csat: {
-    avg: number | null;
-    count: number;
-    distribution: { note: number; count: number }[];
+  csat: { avg: number | null; count: number; distribution: { note: number; count: number }[] };
+  disparos: {
+    enviados: number;
+    entregues: number;
+    lidos: number;
+    falhas: number;
+    campanhas: { nome: string; enviados: number; entregues: number; lidos: number; falhas: number }[];
   };
-  /** 6) Reativação por disparo (followups + campanhas). */
-  reactivation: {
-    followupsSent: number;
-    campaignsRun: number;
-    campaignMessagesSent: number;
-    hasData: boolean;
-  };
-  /** Série diária para gráficos (conversas × pedidos × receita). */
-  byDay: { date: string; conversations: number; orders: number; revenueCentavos: number }[];
+  byDay: { date: string; atendimentos: number; ella: number; equipe: number; semResposta: number }[];
 }
 
+const TZ = "America/Recife";
+const PAUSA_MS = 3 * 3_600_000;
+
+/** Dia (dd/mm) no fuso de Recife. */
 function dayKey(d: Date): string {
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: TZ, day: "2-digit", month: "2-digit" }).format(d);
 }
 
-/** Quantil (linear) de uma lista numérica já ordenada ou não. */
 function quantile(values: number[], q: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const pos = (sorted.length - 1) * q;
   const base = Math.floor(pos);
   const rest = pos - base;
-  if (sorted[base + 1] !== undefined) {
-    return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
-  }
+  if (sorted[base + 1] !== undefined) return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
   return sorted[base];
 }
 
-interface MockKpiOpts {
-  periodDays: PeriodDays;
+/** Busca todas as linhas, de 1.000 em 1.000 (o Supabase devolve no máximo 1.000 por consulta). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function todas<T>(montar: (de: number, ate: number) => any): Promise<T[]> {
+  const out: T[] = [];
+  for (let de = 0; de < 200_000; de += 1000) {
+    const { data, error } = await montar(de, de + 999);
+    if (error || !data?.length) break;
+    out.push(...(data as T[]));
+    if (data.length < 1000) break;
+  }
+  return out;
 }
 
-function mockKpiReport({ periodDays }: MockKpiOpts): KpiReport {
+function mockKpiReport(periodDays: PeriodDays): KpiReport {
   const span = Math.min(periodDays, 30);
   const byDay = Array.from({ length: span }, (_, i) => {
     const d = new Date(Date.now() - (span - 1 - i) * 86400000);
-    const conversations = 6 + Math.round(10 * Math.abs(Math.sin(i)));
-    const orders = Math.round(conversations * 0.35);
-    return { date: dayKey(d), conversations, orders, revenueCentavos: orders * 18900 };
+    const at = 6 + Math.round(10 * Math.abs(Math.sin(i)));
+    return { date: dayKey(d), atendimentos: at, ella: Math.round(at * 0.6), equipe: Math.round(at * 0.35), semResposta: 0 };
   });
-  const conversations = byDay.reduce((s, d) => s + d.conversations, 0);
-  const orders = byDay.reduce((s, d) => s + d.orders, 0);
-  const revenue = byDay.reduce((s, d) => s + d.revenueCentavos, 0);
+  const at = byDay.reduce((s, d) => s + d.atendimentos, 0);
   return {
     periodDays,
-    volume: { conversations, contacts: Math.round(conversations * 0.8), orders, revenueCentavos: revenue },
-    firstResponse: { medianSeconds: 42, avgSeconds: 58, sample: conversations, withinTargetPct: 78 },
-    responseRate: { conversations, answered: Math.round(conversations * 0.98), pct: 98 },
-    conversion: { conversations, withOrder: Math.round(conversations * 0.32), orders, pct: 32 },
-    handoff: { count: Math.round(conversations * 0.12), pct: 12 },
-    csat: {
-      avg: 4.8,
-      count: Math.round(orders * 0.4),
-      distribution: [
-        { note: 1, count: 0 }, { note: 2, count: 1 }, { note: 3, count: 2 },
-        { note: 4, count: 8 }, { note: 5, count: 26 },
-      ],
-    },
-    reactivation: { followupsSent: Math.round(orders * 1.5), campaignsRun: 3, campaignMessagesSent: 240, hasData: true },
+    volume: { conversations: at, atendimentos: at, contacts: Math.round(at * 0.5), msgsCliente: at * 6, encerradas: Math.round(at * 0.7) },
+    firstResponse: { medianSeconds: 18, avgSeconds: 95, sample: at, withinTargetPct: 80, ellaMedianSeconds: 12, ellaSample: Math.round(at * 0.6), equipeMedianSeconds: 600, equipeSample: Math.round(at * 0.35) },
+    responseRate: { atendimentos: at, answered: at, pct: 100 },
+    ella: { atendeu: Math.round(at * 0.6), soElla: Math.round(at * 0.2), transferencias: Math.round(at * 0.15), pctTransferencia: 25 },
+    pedidos: { count: 0, revenueCentavos: 0, conversasComPedido: 0, pct: 0 },
+    csat: { avg: null, count: 0, distribution: [1, 2, 3, 4, 5].map((note) => ({ note, count: 0 })) },
+    disparos: { enviados: 0, entregues: 0, lidos: 0, falhas: 0, campanhas: [] },
     byDay,
   };
 }
 
-/**
- * Calcula todos os KPIs do painel para o período informado (7/30/90 dias).
- * Tudo computado em TS a partir de queries limitadas ao período, para performance.
- */
+type MsgRow = { conversation_id: string; direction: string; sender_type: string; is_internal: boolean | null; body: string | null; created_at: string };
+
+/** Calcula os indicadores do período (7/30/90 dias). */
 export async function getKpiReport(periodDays: PeriodDays = 30): Promise<KpiReport> {
-  if (PREVIEW_MODE) return mockKpiReport({ periodDays });
+  if (PREVIEW_MODE) return mockKpiReport(periodDays);
 
   const sb = await createClient();
-  const sinceIso = new Date(Date.now() - periodDays * 86400000).toISOString();
+  const agora = Date.now();
+  const inicio = agora - periodDays * 86400000;
+  const sinceIso = new Date(inicio).toISOString();
+  // 3h antes do início, para saber se a primeira mensagem do período abre atendimento novo.
+  const desdeMsgs = new Date(inicio - PAUSA_MS).toISOString();
 
-  // ── Buscas paralelas, todas restritas ao período. ─────────────────────────
-  const [
-    { data: convs },
-    { data: orders },
-    { data: contacts },
-    { data: followups },
-    { data: campaigns },
-  ] = await Promise.all([
-    sb
-      .from("conversations")
-      .select("id, status, assigned_user_id, department_id, satisfaction, created_at")
-      .gte("created_at", sinceIso)
-      .limit(5000),
-    sb
-      .from("orders")
-      .select("id, conversation_id, contact_id, total_centavos, status, created_at")
-      .gte("created_at", sinceIso)
-      .limit(5000),
-    sb
-      .from("contacts")
-      .select("id")
-      .gte("created_at", sinceIso)
-      .limit(5000),
-    sb
-      .from("followups")
-      .select("id, status, sent_at, created_at")
-      .gte("created_at", sinceIso)
-      .limit(5000),
-    sb
-      .from("campaigns")
-      .select("id, status, sent_count, created_at")
-      .gte("created_at", sinceIso)
-      .limit(2000),
+  const [msgs, contatosNovos, encerradas, pedidos, avaliacoes, envios] = await Promise.all([
+    todas<MsgRow>((de, ate) =>
+      sb.from("messages").select("conversation_id, direction, sender_type, is_internal, body, created_at")
+        .gte("created_at", desdeMsgs).order("created_at", { ascending: true }).range(de, ate)),
+    sb.from("contacts").select("id", { count: "exact", head: true }).gte("created_at", sinceIso),
+    sb.from("conversations").select("id", { count: "exact", head: true }).eq("status", "closed").gte("closed_at", sinceIso),
+    todas<{ conversation_id: string | null; total_centavos: number | null; status: string | null; created_at: string }>((de, ate) =>
+      sb.from("orders").select("conversation_id, total_centavos, status, created_at").gte("created_at", sinceIso).range(de, ate)),
+    todas<{ satisfaction: number }>((de, ate) =>
+      sb.from("conversations").select("satisfaction").not("satisfaction", "is", null).gte("last_message_at", sinceIso).range(de, ate)),
+    todas<{ campaign: string; status: string; sent_at: string | null; delivered_at: string | null; read_at: string | null; failed_at: string | null }>((de, ate) =>
+      sb.from("disparo_envios").select("campaign, status, sent_at, delivered_at, read_at, failed_at")
+        .or(`sent_at.gte.${sinceIso},failed_at.gte.${sinceIso}`).range(de, ate)),
   ]);
 
-  const convRows = (convs ?? []) as {
-    id: string;
-    status: string;
-    assigned_user_id: string | null;
-    department_id: string | null;
-    satisfaction: number | null;
-    created_at: string;
-  }[];
-  const orderRows = (orders ?? []) as {
-    id: string;
-    conversation_id: string | null;
-    contact_id: string | null;
-    total_centavos: number;
-    status: string;
-    created_at: string;
-  }[];
-
-  const convIds = convRows.map((c) => c.id);
-
-  // ── 1) Tempo de 1ª resposta — busca mensagens das conversas do período. ────
-  // Para performance, só busca msgs das conversas listadas (chunked).
-  const firstIn = new Map<string, number>(); // convId → ts(ms) da 1ª 'in'
-  const firstOut = new Map<string, number>(); // convId → ts(ms) da 1ª 'out'
-  if (convIds.length > 0) {
-    const CHUNK = 200;
-    for (let i = 0; i < convIds.length; i += CHUNK) {
-      const slice = convIds.slice(i, i + CHUNK);
-      const { data: msgs } = await sb
-        .from("messages")
-        .select("conversation_id, direction, created_at")
-        .in("conversation_id", slice)
-        .order("created_at", { ascending: true })
-        .limit(20000);
-      for (const m of (msgs ?? []) as { conversation_id: string; direction: string; created_at: string }[]) {
-        const ts = new Date(m.created_at).getTime();
-        if (m.direction === "in") {
-          if (!firstIn.has(m.conversation_id)) firstIn.set(m.conversation_id, ts);
-        } else if (m.direction === "out") {
-          if (!firstOut.has(m.conversation_id)) firstOut.set(m.conversation_id, ts);
+  // ── Atendimentos: percorre as mensagens de cada conversa em ordem. ─────────
+  type At = { inicio: number; resposta: number | null; quem: "ella" | "equipe" | null; temElla: boolean; temEquipe: boolean };
+  const porConversa = new Map<string, MsgRow[]>();
+  for (const m of msgs) {
+    if (m.is_internal) continue;
+    (porConversa.get(m.conversation_id) ?? porConversa.set(m.conversation_id, []).get(m.conversation_id)!).push(m);
+  }
+  const atendimentos: At[] = [];
+  const conversasAtivas = new Set<string>();
+  let msgsCliente = 0;
+  for (const [convId, lista] of porConversa) {
+    let anterior = 0;
+    let atual: At | null = null;
+    for (const m of lista) {
+      const t = new Date(m.created_at).getTime();
+      if (t >= inicio) conversasAtivas.add(convId);
+      if (m.direction === "in") {
+        if (t >= inicio) msgsCliente++;
+        if (t >= inicio && (!anterior || t - anterior >= PAUSA_MS)) {
+          atual = { inicio: t, resposta: null, quem: null, temElla: false, temEquipe: false };
+          atendimentos.push(atual);
         }
+      } else if (atual && m.direction === "out") {
+        const quem = m.sender_type === "bot" ? "ella" : m.sender_type === "agent" ? "equipe" : null;
+        if (quem === "ella") atual.temElla = true;
+        if (quem === "equipe") atual.temEquipe = true;
+        if (quem && atual.resposta == null) { atual.resposta = t; atual.quem = quem; }
       }
+      anterior = t;
     }
   }
+  // Atendimento aberto há menos de 5 min ainda pode ser respondido: fica fora da taxa.
+  const medidos = atendimentos.filter((a) => a.resposta != null || agora - a.inicio >= 5 * 60_000);
+  const tempos = medidos.filter((a) => a.resposta != null).map((a) => (a.resposta! - a.inicio) / 1000);
+  const temposElla = medidos.filter((a) => a.quem === "ella").map((a) => (a.resposta! - a.inicio) / 1000);
+  const temposEquipe = medidos.filter((a) => a.quem === "equipe").map((a) => (a.resposta! - a.inicio) / 1000);
+  const answered = tempos.length;
 
-  const responseTimes: number[] = []; // segundos
-  let answered = 0;
-  for (const id of convIds) {
-    const tin = firstIn.get(id);
-    const tout = firstOut.get(id);
-    if (tout !== undefined) answered++;
-    if (tin !== undefined && tout !== undefined && tout >= tin) {
-      responseTimes.push((tout - tin) / 1000);
-    }
+  const transferencias = msgs.filter((m) => m.sender_type === "system" && new Date(m.created_at).getTime() >= inicio && /transferido pela automa/i.test(m.body ?? "")).length;
+  const atendeu = atendimentos.filter((a) => a.temElla).length;
+
+  const pedidosValidos = pedidos.filter((o) => (o.total_centavos ?? 0) > 0 && !/cancel/i.test(o.status ?? ""));
+  const convsComPedido = new Set(pedidosValidos.map((o) => o.conversation_id).filter(Boolean));
+
+  const sats = avaliacoes.map((c) => c.satisfaction);
+  const dist: Record<number, number> = {};
+  for (const n of sats) dist[n] = (dist[n] ?? 0) + 1;
+
+  const porCampanha = new Map<string, { nome: string; enviados: number; entregues: number; lidos: number; falhas: number }>();
+  for (const e of envios) {
+    const c = porCampanha.get(e.campaign) ?? { nome: e.campaign, enviados: 0, entregues: 0, lidos: 0, falhas: 0 };
+    if (e.status === "failed") c.falhas++;
+    else if (e.sent_at) c.enviados++;
+    if (e.delivered_at) c.entregues++;
+    if (e.read_at) c.lidos++;
+    porCampanha.set(e.campaign, c);
   }
-  const median = quantile(responseTimes, 0.5);
-  const avg =
-    responseTimes.length > 0
-      ? responseTimes.reduce((s, v) => s + v, 0) / responseTimes.length
-      : null;
-  const withinTarget = responseTimes.filter((s) => s < 60).length;
-  const firstResponse = {
-    medianSeconds: median,
-    avgSeconds: avg,
-    sample: responseTimes.length,
-    withinTargetPct: responseTimes.length > 0 ? Math.round((withinTarget / responseTimes.length) * 100) : null,
-  };
+  const campanhas = [...porCampanha.values()];
+  const soma = (k: "enviados" | "entregues" | "lidos" | "falhas") => campanhas.reduce((s, c) => s + c[k], 0);
 
-  // ── 2) Taxa de resposta a leads (meta 100%). ──────────────────────────────
-  const responseRate = {
-    conversations: convRows.length,
-    answered,
-    pct: convRows.length > 0 ? Math.round((answered / convRows.length) * 100) : null,
-  };
-
-  // ── 3) Conversão lead → pedido. ───────────────────────────────────────────
-  const convsWithOrder = new Set<string>();
-  for (const o of orderRows) {
-    if (o.conversation_id) convsWithOrder.add(o.conversation_id);
-  }
-  const conversion = {
-    conversations: convRows.length,
-    withOrder: convsWithOrder.size,
-    orders: orderRows.length,
-    pct: convRows.length > 0 ? Math.round((convsWithOrder.size / convRows.length) * 100) : null,
-  };
-
-  // ── 4) Handoff — transferidas para humano (atribuição a usuário/depto). ────
-  const handoffCount = convRows.filter(
-    (c) => (c.status === "queued" || c.status === "open") && (c.assigned_user_id || c.department_id),
-  ).length;
-  const handoff = {
-    count: handoffCount,
-    pct: convRows.length > 0 ? Math.round((handoffCount / convRows.length) * 100) : null,
-  };
-
-  // ── 5) CSAT pós-entrega (meta ≥ 4,7). ─────────────────────────────────────
-  const sats = convRows.map((c) => c.satisfaction).filter((s): s is number => s != null);
-  const distMap: Record<number, number> = {};
-  let satSum = 0;
-  for (const s of sats) {
-    satSum += s;
-    distMap[s] = (distMap[s] ?? 0) + 1;
-  }
-  const csat = {
-    avg: sats.length > 0 ? Math.round((satSum / sats.length) * 10) / 10 : null,
-    count: sats.length,
-    distribution: [1, 2, 3, 4, 5].map((n) => ({ note: n, count: distMap[n] ?? 0 })),
-  };
-
-  // ── 6) Reativação por disparo (followups + campanhas). ────────────────────
-  const followupRows = (followups ?? []) as { status: string; sent_at: string | null }[];
-  const followupsSent = followupRows.filter(
-    (f) => f.sent_at != null || f.status === "enviado",
-  ).length;
-  const campaignRows = (campaigns ?? []) as { status: string; sent_count: number | null }[];
-  const campaignsRun = campaignRows.filter((c) => c.status === "done" || c.status === "running" || c.status === "sending").length;
-  const campaignMessagesSent = campaignRows.reduce((s, c) => s + (c.sent_count ?? 0), 0);
-  const reactivation = {
-    followupsSent,
-    campaignsRun,
-    campaignMessagesSent,
-    hasData: followupRows.length > 0 || campaignRows.length > 0,
-  };
-
-  // ── Série diária (conversas / pedidos / receita). ─────────────────────────
-  const span = Math.min(periodDays, 30); // limita o gráfico a 30 barras p/ legibilidade
-  const days: string[] = [];
-  const byDayMap: Record<string, { conversations: number; orders: number; revenueCentavos: number }> = {};
+  const span = Math.min(periodDays, 30);
+  const dias: string[] = [];
+  const porDia: Record<string, { atendimentos: number; ella: number; equipe: number; semResposta: number }> = {};
   for (let i = span - 1; i >= 0; i--) {
-    const k = dayKey(new Date(Date.now() - i * 86400000));
-    days.push(k);
-    byDayMap[k] = { conversations: 0, orders: 0, revenueCentavos: 0 };
+    const k = dayKey(new Date(agora - i * 86400000));
+    dias.push(k);
+    porDia[k] = { atendimentos: 0, ella: 0, equipe: 0, semResposta: 0 };
   }
-  for (const c of convRows) {
-    const k = dayKey(new Date(c.created_at));
-    if (k in byDayMap) byDayMap[k].conversations++;
-  }
-  for (const o of orderRows) {
-    const k = dayKey(new Date(o.created_at));
-    if (k in byDayMap) {
-      byDayMap[k].orders++;
-      byDayMap[k].revenueCentavos += o.total_centavos ?? 0;
-    }
+  for (const a of medidos) {
+    const d = porDia[dayKey(new Date(a.inicio))];
+    if (!d) continue;
+    d.atendimentos++;
+    if (a.quem === "ella") d.ella++;
+    else if (a.quem === "equipe") d.equipe++;
+    else d.semResposta++;
   }
 
+  const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : null);
   return {
     periodDays,
     volume: {
-      conversations: convRows.length,
-      contacts: contacts?.length ?? 0,
-      orders: orderRows.length,
-      revenueCentavos: orderRows.reduce((s, o) => s + (o.total_centavos ?? 0), 0),
+      conversations: conversasAtivas.size,
+      atendimentos: atendimentos.length,
+      contacts: contatosNovos.count ?? 0,
+      msgsCliente,
+      encerradas: encerradas.count ?? 0,
     },
-    firstResponse,
-    responseRate,
-    conversion,
-    handoff,
-    csat,
-    reactivation,
-    byDay: days.map((date) => ({ date, ...byDayMap[date] })),
+    firstResponse: {
+      medianSeconds: quantile(tempos, 0.5),
+      avgSeconds: tempos.length ? tempos.reduce((s, v) => s + v, 0) / tempos.length : null,
+      sample: tempos.length,
+      withinTargetPct: pct(tempos.filter((t) => t < 60).length, tempos.length),
+      ellaMedianSeconds: quantile(temposElla, 0.5),
+      ellaSample: temposElla.length,
+      equipeMedianSeconds: quantile(temposEquipe, 0.5),
+      equipeSample: temposEquipe.length,
+    },
+    responseRate: { atendimentos: medidos.length, answered, pct: pct(answered, medidos.length) },
+    ella: {
+      atendeu,
+      soElla: atendimentos.filter((a) => a.temElla && !a.temEquipe).length,
+      transferencias,
+      pctTransferencia: pct(transferencias, atendeu),
+    },
+    pedidos: {
+      count: pedidosValidos.length,
+      revenueCentavos: pedidosValidos.reduce((s, o) => s + (o.total_centavos ?? 0), 0),
+      conversasComPedido: convsComPedido.size,
+      pct: pct(convsComPedido.size, conversasAtivas.size),
+    },
+    csat: {
+      avg: sats.length ? Math.round((sats.reduce((s, v) => s + v, 0) / sats.length) * 10) / 10 : null,
+      count: sats.length,
+      distribution: [1, 2, 3, 4, 5].map((n) => ({ note: n, count: dist[n] ?? 0 })),
+    },
+    disparos: { enviados: soma("enviados"), entregues: soma("entregues"), lidos: soma("lidos"), falhas: soma("falhas"), campanhas },
+    byDay: dias.map((date) => ({ date, ...porDia[date] })),
   };
 }

@@ -21,7 +21,7 @@ export default async function RelatoriosPage({
     <Scroll>
       <PageHeader
         title="Relatórios"
-        subtitle="Indicadores de sucesso do atendimento Essentiale (Guia §1.3)."
+        subtitle="Como está o atendimento no WhatsApp: volume, tempo de resposta, Ella e disparos."
       />
       <RelatoriosClient report={report} />
     </Scroll>
