@@ -134,9 +134,17 @@ async function vigiarCanais(db: Db) {
   }
 }
 
+let ultimoSinal = 0;
+
 /** Uma passada do vigia (chamada a cada 3 min pelo instrumentation). */
 export async function rodarVigia() {
   const db = createServiceClient();
+  // Sinal de vida a cada hora: mostra em app_logs que o vigia está rodando e o estado dos canais.
+  if (Date.now() - ultimoSinal >= 3_600_000) {
+    ultimoSinal = Date.now();
+    const canais = [...estadoCanal.values()].map((c) => c.status);
+    void logEvent("info", "vigia", `vigia rodando (${canais.length ? canais.join(", ") : "primeira passada"})`, {});
+  }
   const tarefas: [string, () => Promise<unknown>][] = [
     ["canais", () => vigiarCanais(db)],
     ["fila", () => vigiarFila(db)],
