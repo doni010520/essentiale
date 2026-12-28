@@ -138,14 +138,27 @@ async function vigiarCanais(db: Db) {
  * Encerra sem mandar nada ao cliente as conversas paradas há 48h (em andamento ou com a Ella).
  * Ninguém encerra pelo painel (a equipe responde pelo celular), então sem isso "em andamento"
  * acumulava conversas de semanas. Se o cliente escrever de novo, a mesma conversa reabre.
- * Conversas na fila com o cliente por último ficam: são clientes sem resposta.
+ * Na fila só fica quem mandou a última mensagem e não teve resposta.
  */
 async function encerrarParadas(db: Db) {
   const limite = new Date(Date.now() - 48 * 3_600_000).toISOString();
   const { data } = await db.from("conversations").update({ status: "closed", closed_at: new Date().toISOString() })
     .in("status", ["open", "bot"]).lt("last_message_at", limite).select("id, organization_id");
-  const n = (data ?? []).length;
-  if (n) void logEvent("info", "vigia", `${n} conversas paradas há 48h encerradas sem mensagem ao cliente`, {}, (data as { organization_id: string }[])[0].organization_id);
+  let n = (data ?? []).length;
+  // Na fila parada há 48h: encerra quando a loja mandou a última mensagem (já respondeu)
+  // ou quando é grupo (entrou antes de os grupos saírem da aplicação).
+  const { data: fila } = await db.from("conversations").select("id, contact_id").eq("status", "queued").lt("last_message_at", limite).limit(200);
+  for (const c of (fila ?? []) as { id: string; contact_id: string }[]) {
+    const { data: ult } = await db.from("messages").select("direction").eq("conversation_id", c.id)
+      .eq("is_internal", false).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const { data: ct } = await db.from("contacts").select("is_group, phone").eq("id", c.contact_id).maybeSingle();
+    const grupo = !!ct?.is_group || String(ct?.phone ?? "").length >= 15;
+    if (ult?.direction === "out" || grupo) {
+      await db.from("conversations").update({ status: "closed", closed_at: new Date().toISOString() }).eq("id", c.id);
+      n++;
+    }
+  }
+  if (n) void logEvent("info", "vigia", `${n} conversas paradas há 48h encerradas sem mensagem ao cliente`, {});
 }
 
 let ultimoSinal = 0;
