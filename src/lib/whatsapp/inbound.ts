@@ -11,6 +11,33 @@ import { getAiAgent, isAiAllowed, isAiIgnored, isAutoReplyText } from "./ai";
 // Cache de participantes por grupo (5 min) para resolver menções sem bater toda hora.
 const groupPartsCache = new Map<string, { at: number; parts: { phone: string; lid: string }[] }>();
 
+// Trava por conversa: os turnos da Ella rodam um de cada vez na mesma conversa. Sem isso,
+// mensagens que escapam da espera de 8s abrem turnos simultâneos que mandam fotos e texto
+// em dobro e repetem ferramentas. O app roda em processo único, então a trava em memória basta.
+const convChains = new Map<string, Promise<unknown>>();
+function runExclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = convChains.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  convChains.set(key, next);
+  next.catch(() => {}).finally(() => {
+    if (convChains.get(key) === next) convChains.delete(key);
+  });
+  return next;
+}
+
+/** Horário da mensagem em ms: aceita epoch em segundos ou ms (uazapi/Meta) e data ISO (Zernio). */
+function timestampMs(ts: string | undefined): number {
+  if (!ts) return NaN;
+  if (/^\d+$/.test(ts)) {
+    const n = Number(ts);
+    return n < 1e12 ? n * 1000 : n;
+  }
+  return new Date(ts).getTime();
+}
+
+// Mensagem que chega com atraso (reentrega do webhook, varredura): só registra, sem resposta automática.
+const STALE_MS = 10 * 60_000;
+
 /** Troca "@<número/lid>" no texto pelo nome do participante (resolvido via grupo + contatos). */
 async function resolveMentions(db: DB, channel: Channel, groupJid: string, body: string): Promise<string> {
   if (!/@\d{5,}/.test(body)) return body;
@@ -130,6 +157,10 @@ export async function persistInbound(messages: InboundMessage[]) {
 
   for (const msg of messages) {
     if (!msg.channelExternalId || !msg.from) continue;
+
+    // Conversas de grupo ficam fora da aplicação: o atendimento é 1:1 e os grupos do celular
+    // da loja só geravam ruído na caixa de entrada e transcrição de áudio paga.
+    if (msg.isGroup || String(msg.chatJid ?? "").endsWith("@g.us")) continue;
 
     const { data: channel } = await db
       .from("channels")
@@ -286,7 +317,7 @@ export async function persistInbound(messages: InboundMessage[]) {
     } else {
       isNew = true;
       convStatus = fromMe ? "open" : automationActive ? "bot" : "queued";
-      const { data: conv } = await db
+      const { data: conv, error: convErr } = await db
         .from("conversations")
         .insert({
           organization_id: org,
@@ -298,7 +329,28 @@ export async function persistInbound(messages: InboundMessage[]) {
         })
         .select("id")
         .single();
-      conversationId = conv!.id;
+      if (conv) {
+        conversationId = conv.id;
+      } else {
+        // Duas mensagens do mesmo contato novo ao mesmo tempo: a outra já criou a conversa
+        // (índice único por canal + contato). Usa a dela e segue como continuação.
+        const { data: other } = await db
+          .from("conversations")
+          .select("id, status, bot_node_id, ai_enabled")
+          .eq("channel_id", channel.id)
+          .eq("contact_id", contact!.id)
+          .limit(1)
+          .maybeSingle();
+        if (!other) {
+          void logEvent("error", "inbound", `conversa NÃO criada: ${convErr?.message?.slice(0, 200) ?? "sem retorno"}`, { externalId: msg.externalId }, org);
+          continue;
+        }
+        conversationId = other.id;
+        convStatus = other.status;
+        convBotNode = other.bot_node_id;
+        convAiEnabled = other.ai_enabled !== false;
+        isNew = false;
+      }
     }
 
     // Mídia: baixa/descriptografa e re-hospeda; áudio ganha transcrição como corpo.
@@ -336,7 +388,7 @@ export async function persistInbound(messages: InboundMessage[]) {
       }
     }
 
-    const { data: insertedMsg } = await db.from("messages").insert({
+    const ins = await db.from("messages").insert({
       organization_id: org,
       conversation_id: conversationId,
       direction: fromMe ? "out" : "in",
@@ -353,7 +405,21 @@ export async function persistInbound(messages: InboundMessage[]) {
       reply_author: replyAuthor,
       status: fromMe ? "sent" : "delivered",
     }).select("created_at").single();
-    const inboundTs = insertedMsg?.created_at ?? null;
+    if (ins.error) {
+      // 23505 = a mesma mensagem já foi gravada por outra entrega do webhook (índice único).
+      if (ins.error.code !== "23505") {
+        void logEvent("error", "inbound", `mensagem recebida NÃO gravada: ${ins.error.message?.slice(0, 200)}`, {
+          externalId: msg.externalId, contentType: msg.contentType, conversationId,
+        }, org);
+      }
+      continue;
+    }
+    const inboundTs = ins.data?.created_at ?? null;
+    if (msg.recuperada) {
+      void logEvent("warn", "inbound", `mensagem recuperada pela varredura (webhook não chegou): ${msg.contentType}`, {
+        externalId: msg.externalId, conversationId,
+      }, org);
+    }
 
     // Auto-enriquecimento do CRM: lead chegado pelo anúncio do Instagram (texto padrão
     // do guia §4.4). Só define origem_lead se ainda não houver (não sobrescreve).
@@ -391,6 +457,11 @@ export async function persistInbound(messages: InboundMessage[]) {
         convStatus = "open";
       }
     }
+
+    // Chegou atrasada (varredura ou reentrega minutos depois): o cliente já seguiu a conversa.
+    // Responder agora (IA, boas-vindas, fila, pesquisa) seria fora de hora; fica só registrada.
+    const msgMs = timestampMs(msg.timestamp);
+    if (msg.recuperada || (!fromMe && Number.isFinite(msgMs) && Date.now() - msgMs > STALE_MS)) continue;
 
     // ====== CSAT: captura nota se aguardando satisfação ======
     if (!fromMe && !isGroup && existing?.status === "closed") {
@@ -642,21 +713,44 @@ export async function persistInbound(messages: InboundMessage[]) {
           .select("status, bot_node_id")
           .eq("id", conversationId)
           .maybeSingle();
-        if (fresh && fresh.status !== "bot" && !isNew) continue;
+        // Humano assumiu durante a espera (vale também para cliente novo).
+        if (fresh && fresh.status !== "bot") continue;
         botNode = fresh?.bot_node_id ?? convBotNode;
       }
-      const r = await runChatbot(
-        db,
-        channel as Channel,
-        { id: conversationId, organization_id: org, channel_id: channel.id, contact_phone: msg.from, contact_name: contact?.name ?? null, is_group: isGroup, bot_node_id: botNode },
-        automation as { id: string; flow: { nodes: never[]; edges: never[] }; integration_id?: string | null },
-        body ?? "",
-      ).catch((e) => {
-        console.warn("chatbot", (e as Error)?.message);
-        void logEvent("error", "chatbot", `Falha no chatbot: ${(e as Error)?.message ?? e}`, { conversationId }, org);
-        return null;
+      await runExclusive(conversationId, async () => {
+        // Estado relido dentro da trava: pode ter mudado enquanto esperava a vez.
+        const { data: cur } = await db
+          .from("conversations")
+          .select("status, bot_node_id, ai_enabled")
+          .eq("id", conversationId)
+          .maybeSingle();
+        if (cur && (cur.status !== "bot" || cur.ai_enabled === false)) return;
+        // A Ella já respondeu depois desta mensagem: outro turno da rajada atendeu.
+        if (inboundTs) {
+          const { data: answered } = await db
+            .from("messages")
+            .select("id")
+            .eq("conversation_id", conversationId)
+            .eq("direction", "out")
+            .eq("sender_type", "bot")
+            .gt("created_at", inboundTs)
+            .limit(1)
+            .maybeSingle();
+          if (answered) return;
+        }
+        const r = await runChatbot(
+          db,
+          channel as Channel,
+          { id: conversationId, organization_id: org, channel_id: channel.id, contact_phone: msg.from, contact_name: contact?.name ?? null, is_group: isGroup, bot_node_id: cur?.bot_node_id ?? botNode },
+          automation as { id: string; flow: { nodes: never[]; edges: never[] }; integration_id?: string | null },
+          body ?? "",
+        ).catch((e) => {
+          console.warn("chatbot", (e as Error)?.message);
+          void logEvent("error", "chatbot", `Falha no chatbot: ${(e as Error)?.message ?? e}`, { conversationId }, org);
+          return null;
+        });
+        if (r === "queued") await db.from("conversations").update({ status: "queued" }).eq("id", conversationId);
       });
-      if (r === "queued") await db.from("conversations").update({ status: "queued" }).eq("id", conversationId);
     }
   }
 }

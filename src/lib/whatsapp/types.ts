@@ -94,6 +94,7 @@ export interface InboundMessage {
   mediaUrl?: string;
   externalId?: string; // id da mensagem no provedor
   timestamp?: string;
+  recuperada?: boolean; // gravada pela varredura (webhook não chegou): só registra, sem resposta automática
   isGroup?: boolean; // conversa de grupo
   authorName?: string; // quem enviou dentro do grupo (participante)
   authorPhone?: string; // telefone real do participante (para abrir 1:1)

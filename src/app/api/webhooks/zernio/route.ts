@@ -1,7 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { parseZernioWebhook, verifyZernioSignature, zernioAccountIds, zernioConversationRef } from "@/lib/whatsapp/zernio";
-import { persistInbound } from "@/lib/whatsapp/inbound";
+import { persistInbound, persistStatusUpdates } from "@/lib/whatsapp/inbound";
+import { logEvent } from "@/lib/log";
 import { campanhasAtivas, dispararCampanha, registrarStatusCampanha } from "@/lib/campanha";
 
 // Eventos da Zernio (API Oficial em coexistência): mensagens do cliente (message.received)
@@ -42,7 +43,19 @@ export async function POST(request: Request) {
       });
       if (!canal?.external_id) return;
       // Disparo de campanha: entrega/leitura/falha por contato, e saída automática quando a Meta aprova o modelo.
-      if (/^message\.(delivered|read|failed)$/.test(evento)) await registrarStatusCampanha(db, evento, payload);
+      if (/^message\.(delivered|read|failed)$/.test(evento)) {
+        await registrarStatusCampanha(db, evento, payload);
+        // Mensagens normais (IA e painel): o balão mostra entregue, lido ou não entregue.
+        const m = (payload.message ?? {}) as { id?: string; platformMessageId?: string | null; error?: unknown };
+        const ids = [m.platformMessageId, m.id].filter((v): v is string => !!v);
+        if (ids.length && evento === "message.failed") {
+          await db.from("messages").update({ status: "failed" }).eq("direction", "out").in("external_id", ids);
+          void logEvent("warn", "zernio", "mensagem recusada pela Meta", { ids, erro: m.error ?? payload.error ?? null }, canal.organization_id);
+        } else if (ids.length) {
+          await persistStatusUpdates([{ externalId: ids[0], status: evento === "message.read" ? "read" : "delivered" }]);
+        }
+        return;
+      }
       if (evento === "whatsapp.template.status_updated") {
         for (const slug of await campanhasAtivas(db)) await dispararCampanha(db, slug);
         return;

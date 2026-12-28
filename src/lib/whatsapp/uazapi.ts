@@ -13,6 +13,15 @@ interface UazapiCreds {
   token?: string; // token da instância
 }
 
+/** Código da falha de rede do fetch do Node (undici), que vem em `cause.code`. */
+function codigoFalhaDeRede(e: unknown): string | null {
+  const err = e as { code?: string; cause?: { code?: string; cause?: { code?: string } } } | undefined;
+  return err?.cause?.code ?? err?.cause?.cause?.code ?? err?.code ?? null;
+}
+const FALHA_ANTES_DE_CONECTAR = new Set([
+  "UND_ERR_CONNECT_TIMEOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH",
+]);
+
 export class UazapiProvider implements ChannelProvider {
   private host: string;
   private token?: string;
@@ -32,9 +41,34 @@ export class UazapiProvider implements ChannelProvider {
     if (useAdmin) headers["admintoken"] = process.env.UAZAPI_ADMIN_TOKEN || "";
     else if (this.token) headers["token"] = this.token;
 
-    const res = await fetch(`${this.host}${path}`, { ...init, headers });
-    if (!res.ok) throw new Error(`UAZAPI ${path} -> ${res.status}`);
-    return res.json();
+    // Nova tentativa só quando a requisição certamente não chegou à uazapi: a conexão nem abriu
+    // (DNS, recusa, tempo ao conectar) ou o proxy respondeu 502/503/504 antes dela. Queda no meio
+    // não repete, para o cliente não receber a mensagem duas vezes.
+    const tentar = () => fetch(`${this.host}${path}`, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(45_000) });
+    let res: Response | null = null;
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      try {
+        res = await tentar();
+      } catch (e) {
+        const code = codigoFalhaDeRede(e);
+        if (tentativa === 0 && code && FALHA_ANTES_DE_CONECTAR.has(code)) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        throw new Error(`UAZAPI ${path} -> fetch failed${code ? ` (${code})` : ""}${tentativa ? " após nova tentativa" : ""}`);
+      }
+      if (tentativa === 0 && [502, 503, 504].includes(res.status)) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      break;
+    }
+    if (!res!.ok) {
+      // Corpo do erro na mensagem: diferencia "número não existe" de instabilidade no log.
+      const corpo = await res!.text().catch(() => "");
+      throw new Error(`UAZAPI ${path} -> ${res!.status}${corpo ? `: ${corpo.slice(0, 300)}` : ""}`);
+    }
+    return res!.json();
   }
 
   /** Cria a instância (se necessário) e retorna QR Code ou código de pareamento. */
@@ -134,6 +168,12 @@ export class UazapiProvider implements ChannelProvider {
         excludeMessages: ["wasSentByApi"],
       }),
     });
+  }
+
+  /** Mensagens mais recentes da instância (todas as conversas), para a varredura. */
+  async recentMessages(limit = 200): Promise<Record<string, unknown>[]> {
+    const r = (await this.req("/message/find", { method: "POST", body: JSON.stringify({ limit }) })) as Record<string, unknown>;
+    return Array.isArray(r.messages) ? (r.messages as Record<string, unknown>[]) : [];
   }
 
   async status(): Promise<Channel["status"]> {

@@ -39,18 +39,47 @@ export class ZernioProvider implements ChannelProvider {
   }
 
   private async req(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
-    const res = await fetch(`${BASE}${path}`, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json",
-        ...(init.method && init.method !== "GET" ? { "Idempotency-Key": randomUUID() } : {}),
-        ...(init.headers as Record<string, string>),
-      },
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`Zernio ${init.method ?? "GET"} ${path} -> ${res.status}: ${text.slice(0, 400)}`);
-    return text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    // A mesma chave de idempotência vale para as duas tentativas: a Zernio descarta a repetida,
+    // então repetir depois de queda de rede, tempo esgotado ou 5xx não manda nada em dobro.
+    const headers = {
+      Authorization: `Bearer ${this.apiKey}`,
+      "Content-Type": "application/json",
+      ...(init.method && init.method !== "GET" ? { "Idempotency-Key": randomUUID() } : {}),
+      ...(init.headers as Record<string, string>),
+    };
+    let ultimoErro: unknown;
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      if (tentativa) await new Promise((r) => setTimeout(r, 2000));
+      let res: Response;
+      try {
+        res = await fetch(`${BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(40_000) });
+      } catch (e) {
+        ultimoErro = e;
+        continue;
+      }
+      const text = await res.text();
+      if (res.status >= 500 && tentativa === 0) {
+        ultimoErro = new Error(`Zernio ${init.method ?? "GET"} ${path} -> ${res.status}: ${text.slice(0, 400)}`);
+        continue;
+      }
+      if (!res.ok) throw new Error(`Zernio ${init.method ?? "GET"} ${path} -> ${res.status}: ${text.slice(0, 400)}`);
+      return text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    }
+    const e = ultimoErro as { name?: string; message?: string; cause?: { code?: string } } | undefined;
+    if (e instanceof Error && /^Zernio /.test(e.message)) throw e;
+    throw new Error(`Zernio ${init.method ?? "GET"} ${path} -> ${e?.name === "TimeoutError" ? "sem resposta em 40s" : `falha de rede${e?.cause?.code ? ` (${e.cause.code})` : ""}`} após nova tentativa`);
+  }
+
+  /** Conversas com movimento desde `desde` (ISO), para a varredura. */
+  async recentConversations(desde: string): Promise<{ id: string; participantId?: string; participantName?: string }[]> {
+    const r = await this.req(`/inbox/conversations?accountId=${encodeURIComponent(this.accountId)}&platform=whatsapp&updatedSince=${encodeURIComponent(desde)}&limit=50&sortOrder=desc`);
+    return ((r.data ?? r.conversations ?? []) as { id: string; participantId?: string; participantName?: string }[]);
+  }
+
+  /** Últimas mensagens de uma conversa da Zernio. */
+  async conversationMessages(conversationId: string, limit = 20): Promise<Record<string, unknown>[]> {
+    const r = await this.req(`/inbox/conversations/${encodeURIComponent(conversationId)}/messages?accountId=${encodeURIComponent(this.accountId)}&limit=${limit}&sortOrder=desc`);
+    return ((r.messages ?? r.data ?? []) as Record<string, unknown>[]);
   }
 
   /** Id da conversa da Zernio com esse número (gravado a cada evento recebido). */

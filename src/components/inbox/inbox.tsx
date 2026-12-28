@@ -172,12 +172,14 @@ export function Inbox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  // Polling rápido: lista de conversas a cada 2.5s + status dos canais a cada 15s.
+  // Polling: lista de conversas a cada 8s (o realtime já traz as mensagens novas na hora) e
+  // status dos canais a cada ~40s. Aba escondida não consulta o banco; ao voltar, atualiza na hora.
   useEffect(() => {
     if (!live) return;
     let cancel = false;
     let channelTick = 0;
     const tick = async () => {
+      if (document.hidden) return;
       try {
         const convs = await fetchConversations();
         if (!cancel && Array.isArray(convs)) {
@@ -185,8 +187,8 @@ export function Inbox({
           maybePing(convs);
         }
       } catch { /* silencioso */ }
-      // Checa canais a cada ~15s (6 ticks × 2.5s)
-      if (channelTick++ % 6 === 0) {
+      // Checa canais a cada ~40s (5 ticks × 8s)
+      if (channelTick++ % 5 === 0) {
         try {
           const chs = await fetchChannelStatuses();
           if (!cancel) setDisconnectedChannels(chs.filter((c) => c.status !== "connected"));
@@ -194,15 +196,19 @@ export function Inbox({
       }
     };
     tick();
-    const t = setInterval(tick, 2500);
-    return () => { cancel = true; clearInterval(t); };
+    const t = setInterval(tick, 8000);
+    const aoVoltar = () => { if (!document.hidden) void tick(); };
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => { cancel = true; clearInterval(t); document.removeEventListener("visibilitychange", aoVoltar); };
   }, [live]);
 
-  // Polling de mensagens da conversa aberta a cada 3s.
+  // Polling de mensagens da conversa aberta a cada 5s (status de entregue/lido e envios da equipe);
+  // pausa com a aba escondida.
   useEffect(() => {
     if (!live || !selectedId) return;
     let cancel = false;
     const tick = async () => {
+      if (document.hidden) return;
       try {
         const msgs = await fetchMessages(selectedId);
         if (!cancel) {
@@ -219,8 +225,10 @@ export function Inbox({
       }
     };
     tick();
-    const t = setInterval(tick, 3000);
-    return () => { cancel = true; clearInterval(t); };
+    const t = setInterval(tick, 5000);
+    const aoVoltar = () => { if (!document.hidden) void tick(); };
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => { cancel = true; clearInterval(t); document.removeEventListener("visibilitychange", aoVoltar); };
   }, [live, selectedId]);
 
   // Realtime: mensagens recebidas (apenas direção "in"; as enviadas são otimistas).

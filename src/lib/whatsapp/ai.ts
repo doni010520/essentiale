@@ -69,10 +69,10 @@ export interface AiTurnContext {
   agent: AiAgentConfig;
   nodeInstruction?: string;
   userText: string;
-  sendToCustomer: (text: string) => Promise<void>;
+  sendToCustomer: (text: string) => Promise<boolean | void>;
   sendAudioToCustomer?: (audio: { buffer: Buffer; mime: string }, transcript: string) => Promise<void>;
-  sendMediaToCustomer?: (url: string, kind: "image" | "audio" | "video" | "document", caption?: string) => Promise<void>;
-  sendButtonsToCustomer?: (imageUrl: string, body: string, buttons: { id: string; title: string }[]) => Promise<void>;
+  sendMediaToCustomer?: (url: string, kind: "image" | "audio" | "video" | "document", caption?: string) => Promise<boolean | void>;
+  sendButtonsToCustomer?: (imageUrl: string, body: string, buttons: { id: string; title: string }[]) => Promise<boolean | void>;
 }
 
 // ── Hora atual no fuso de Recife/Brasília ──
@@ -563,8 +563,8 @@ interface ToolExecCtx {
   conversationId: string;
   contactId?: string;
   contactPhone?: string;
-  sendMediaToCustomer?: (url: string, kind: "image" | "audio" | "video" | "document", caption?: string) => Promise<void>;
-  sendButtonsToCustomer?: (imageUrl: string, body: string, buttons: { id: string; title: string }[]) => Promise<void>;
+  sendMediaToCustomer?: (url: string, kind: "image" | "audio" | "video" | "document", caption?: string) => Promise<boolean | void>;
+  sendButtonsToCustomer?: (imageUrl: string, body: string, buttons: { id: string; title: string }[]) => Promise<boolean | void>;
   fotosEnviadas?: number;
 }
 
@@ -788,14 +788,27 @@ async function executeTool(
           { id: `detalhes:${data.slug}`, title: "Ver detalhes" },
           { id: `quero:${data.slug}`, title: "Quero esse" },
         ];
+        let saiu: boolean | void = false;
         if (tctx.sendButtonsToCustomer) {
-          await tctx.sendButtonsToCustomer(fotoUrl, caption, buttons);
+          saiu = await tctx.sendButtonsToCustomer(fotoUrl, caption, buttons);
         } else if (tctx.sendMediaToCustomer) {
-          await tctx.sendMediaToCustomer(fotoUrl, "image", caption);
+          saiu = await tctx.sendMediaToCustomer(fotoUrl, "image", caption);
+        }
+        // A foto não chegou ao cliente: a Ella fica sabendo e segue com o link do produto.
+        if (saiu === false) {
+          tctx.fotosEnviadas = (tctx.fotosEnviadas ?? 1) - 1;
+          return {
+            ok: false,
+            enviado: false,
+            mensagem: "A foto não chegou ao cliente por instabilidade no envio. Mande o link da página do produto no lugar da foto.",
+            nome: data.nome,
+            preco,
+            pagina: data.url_produto,
+          };
         }
         return {
           ok: true,
-          enviado: !!(tctx.sendButtonsToCustomer || tctx.sendMediaToCustomer),
+          enviado: true,
           nome: data.nome,
           preco,
           pagina: data.url_produto,
@@ -1191,7 +1204,10 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
     return { decision: "transfer", transfer: { setor: "atendimento", motivo: `IA indisponível (sem chave ${usaDeepseek ? "DeepSeek" : "OpenAI"})` } };
   }
 
-  const client = usaDeepseek ? new OpenAI({ apiKey, baseURL: "https://api.deepseek.com" }) : new OpenAI({ apiKey });
+  // Até 60s por chamada (o padrão do SDK é 10 min) e 2 novas tentativas em 429/5xx.
+  const client = usaDeepseek
+    ? new OpenAI({ apiKey, baseURL: "https://api.deepseek.com", timeout: 60_000, maxRetries: 2 })
+    : new OpenAI({ apiKey, timeout: 60_000, maxRetries: 2 });
   // DeepSeek não enxerga imagem: a foto do cliente vira texto via gpt-4.1-mini (chamada curta).
   const descricoesFoto = new Map<string, string>();
   if (usaDeepseek) {
@@ -1223,7 +1239,24 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
   const turnStartedAt = new Date().toISOString();
 
   type Msg = OpenAI.Chat.Completions.ChatCompletionMessageParam;
-  const history: Msg[] = (histAsc as {
+  // Noção de tempo: quando a conversa ficou parada 3h ou mais, entra uma nota com a data e a
+  // hora em que ela recomeçou. Assim o cliente que volta dias depois é atendido pelo pedido
+  // de agora, e a Ella cumprimenta de novo.
+  const PAUSA_MS = 3 * 3_600_000;
+  const quando = (iso: string) =>
+    new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Recife", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+  const pausaAntes = new Map<number, string>();
+  let ultimoRetorno = -1;
+  for (let i = 1; i < histAsc.length; i++) {
+    const a = histAsc[i - 1].created_at as string | undefined;
+    const b = histAsc[i].created_at as string | undefined;
+    if (a && b && new Date(b).getTime() - new Date(a).getTime() >= PAUSA_MS) {
+      pausaAntes.set(i, `[A conversa ficou parada desde ${quando(a)} e recomeçou em ${quando(b)}. O cliente voltou: atenda o que ele pede a partir daqui. O que foi tratado antes serve de contexto e entra na resposta só quando ele mencionar.]`);
+      ultimoRetorno = i;
+    }
+  }
+  const history: Msg[] = [];
+  (histAsc as {
     direction: string;
     sender_type: string;
     body: string | null;
@@ -1232,8 +1265,23 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
     reply_excerpt?: string | null;
     media_url?: string | null;
   }[])
-    .filter((m) => !m.is_internal)
-    .map((m): Msg | null => {
+    .forEach((m, i) => {
+      const nota = pausaAntes.get(i);
+      if (nota) history.push({ role: "system", content: nota });
+      if (m.is_internal) return;
+      const r = toMsg(m);
+      if (r) history.push(r);
+    });
+  function toMsg(m: {
+    direction: string;
+    sender_type: string;
+    body: string | null;
+    content_type: string;
+    is_internal?: boolean;
+    reply_excerpt?: string | null;
+    media_url?: string | null;
+  }): Msg | null {
+    {
       if (m.sender_type === "contact" && m.content_type === "image") {
         const legenda = (m.body ?? "").trim();
         const txt = `[o cliente enviou uma foto${legenda ? ` com a legenda: "${legenda}"` : ""}]`;
@@ -1262,8 +1310,8 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
       return m.sender_type === "contact"
         ? { role: "user", content }
         : { role: "assistant", content };
-    })
-    .filter((m): m is Msg => m !== null);
+    }
+  }
 
   // Garante última mensagem do usuário (sem duplicar a que já veio do banco — que pode
   // ter o prefixo de citação "(respondendo à sua mensagem: ...)").
@@ -1289,7 +1337,11 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
 
   // Se já existe mensagem dela no histórico, a conversa está em andamento: reforça
   // para NÃO repetir a saudação/apresentação (corrige re-cumprimento a cada turno).
-  const alreadyGreeted = history.some((m) => m.role === "assistant");
+  // Depois de uma pausa longa vale só o que veio depois dela (o cliente voltou: cumprimenta de novo).
+  const desdeRetorno = ultimoRetorno >= 0
+    ? history.slice(history.findIndex((m) => m.role === "system" && typeof m.content === "string" && m.content === pausaAntes.get(ultimoRetorno)))
+    : history;
+  const alreadyGreeted = desdeRetorno.some((m) => m.role === "assistant");
   const systemPrompt = buildSystemPrompt(ctx, alreadyGreeted);
   const model = /^(gpt|o\d|chatgpt|deepseek)/i.test(ctx.agent.model) ? ctx.agent.model : "gpt-4.1-mini";
   const maxTokens = 500;
@@ -1385,7 +1437,9 @@ export async function runAiTurn(ctx: AiTurnContext): Promise<AiTurnResult> {
         const msgCliente = typeof args.mensagem_ao_cliente === "string" ? sanitizeOutgoing(args.mensagem_ao_cliente) : "";
         if (msgCliente) pendingText = msgCliente;
       }
-      if (tc.function.name === "finalizar_atendimento") {
+      // Transferência vence o encerramento: se o modelo pediu as duas na mesma resposta,
+      // a conversa vai para a fila da equipe em vez de fechar sem ninguém ver.
+      if (tc.function.name === "finalizar_atendimento" && decision !== "transfer") {
         decision = "done";
         summary = typeof args.resumo === "string" ? args.resumo : undefined;
       }

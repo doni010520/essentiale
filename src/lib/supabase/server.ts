@@ -27,11 +27,18 @@ export async function createClient() {
 }
 
 // Cliente com service role (ignora RLS) — usar SOMENTE em rotas de servidor confiáveis (webhooks).
+// Um cliente por processo e sem autoRefreshToken: com o refresh ligado o supabase-js deixa um
+// timer vivo por cliente, e criar um por mensagem fazia a memória subir sem parar (MVF 04/11).
+// Service role não tem sessão, então compartilhar é seguro.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let serviceClient: any = null;
+
 export function createServiceClient() {
-  const { createClient: createSb } = require("@supabase/supabase-js");
-  return createSb(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { persistSession: false } },
-  );
+  if (!serviceClient) {
+    const { createClient: createSb } = require("@supabase/supabase-js");
+    serviceClient = createSb(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+  }
+  return serviceClient;
 }

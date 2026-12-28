@@ -85,6 +85,20 @@ function applyVars(text: string, vars: Record<string, unknown>): string {
  * Retorna o novo status sugerido: "bot" (pausado aguardando resposta),
  * "queued" (transferido p/ humano) ou null (sem mudança / ocioso).
  */
+/**
+ * Grava a mensagem que a Ella enviou. O eco do próprio envio pode chegar pelo webhook antes
+ * deste insert e já ter gravado a mensagem com o mesmo id externo (índice único): aí só
+ * corrige a linha para "bot", sem duplicar.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function saveOut(db: any, row: Record<string, unknown>) {
+  if (row.external_id) {
+    const { error } = await db.from("messages").upsert(row, { onConflict: "organization_id,external_id" });
+    if (!error) return;
+  }
+  await db.from("messages").insert(row);
+}
+
 export async function runChatbot(
   db: DB,
   channel: Channel,
@@ -109,43 +123,45 @@ export async function runChatbot(
 
   const send = async (text: string) => {
     if (!text?.trim()) return;
-    let failed = false;
+    let failed = false as boolean;
     const res = await provider.sendText({ to, text }).catch((e) => {
       failed = true;
       void logEvent("error", "send", `Falha ao enviar texto: ${(e as Error)?.message ?? e}`, { conversationId: conv.id, channel: channel.type }, conv.organization_id);
       return { externalId: undefined };
     });
-    await db.from("messages").insert({
+    await saveOut(db, {
       organization_id: conv.organization_id, conversation_id: conv.id,
       direction: "out", sender_type: "bot", content_type: "text",
       body: text, external_id: res.externalId ?? null, status: failed ? "failed" : "sent",
     });
+    return !failed;
   };
   /** Envia texto de nó com substituição de merge fields. */
   const sendMerged = (text?: string) => send(applyVars(text ?? "", ctx()));
 
-  const sendMedia = async (url: string, kind: "image" | "audio" | "video" | "document", caption?: string) => {
-    if (!url) return;
+  const sendMedia = async (url: string, kind: "image" | "audio" | "video" | "document", caption?: string): Promise<boolean> => {
+    if (!url) return false;
     const cap = caption ? applyVars(caption, ctx()) : undefined;
-    let failed = false;
+    let failed = false as boolean;
     const res = await provider.sendMedia({ to, url, caption: cap, kind }).catch((e) => {
       failed = true;
       void logEvent("error", "send", `Falha ao enviar mídia: ${(e as Error)?.message ?? e}`, { conversationId: conv.id, kind, channel: channel.type }, conv.organization_id);
       return { externalId: undefined };
     });
-    await db.from("messages").insert({
+    await saveOut(db, {
       organization_id: conv.organization_id, conversation_id: conv.id,
       direction: "out", sender_type: "bot", content_type: kind,
       body: cap ?? null, media_url: url, external_id: res.externalId ?? null, status: failed ? "failed" : "sent",
     });
+    return !failed;
   };
 
   /** Imagem + botões de resposta (ex.: "Ver detalhes" / "Quero esse"). Canal sem suporte
    *  a botões (UAZAPI por ora) cai no fallback de imagem com legenda — nada quebra. */
-  const sendButtons = async (imageUrl: string, body: string, buttons: { id: string; title: string }[]) => {
-    if (!imageUrl) return;
+  const sendButtons = async (imageUrl: string, body: string, buttons: { id: string; title: string }[]): Promise<boolean> => {
+    if (!imageUrl) return false;
     const text = applyVars(body ?? "", ctx());
-    let failed = false;
+    let failed = false as boolean;
     let res: { externalId?: string } = { externalId: undefined };
     if (provider.sendButtons) {
       res = await provider.sendButtons({ to, imageUrl, body: text, buttons }).catch((e) => {
@@ -160,11 +176,12 @@ export async function runChatbot(
         return { externalId: undefined };
       });
     }
-    await db.from("messages").insert({
+    await saveOut(db, {
       organization_id: conv.organization_id, conversation_id: conv.id,
       direction: "out", sender_type: "bot", content_type: "image",
       body: text, media_url: imageUrl, external_id: res.externalId ?? null, status: failed ? "failed" : "sent",
     });
+    return !failed;
   };
 
   /** Resposta da IA em áudio (TTS): sobe no storage e manda como voz. */
@@ -175,7 +192,7 @@ export async function runChatbot(
       if (up.error) throw up.error;
       const url = db.storage.from("media").getPublicUrl(path).data.publicUrl;
       const res = await provider.sendMedia({ to, url, kind: "audio" }).catch(() => ({ externalId: undefined }));
-      await db.from("messages").insert({
+      await saveOut(db, {
         organization_id: conv.organization_id, conversation_id: conv.id,
         direction: "out", sender_type: "bot", content_type: "audio",
         body: transcript, media_url: url, external_id: res.externalId ?? null, status: "sent",
@@ -435,6 +452,10 @@ async function routeTransfer(db: DB, orgId: string, convId: string, transfer: Ai
     body: `Atendimento transferido pela automação para *${destino}*${motivo}.`,
     is_internal: true, status: "sent",
   });
+  // Avisa a equipe fora do painel (quem é o cliente, motivo e última mensagem).
+  await import("@/lib/vigia")
+    .then((v) => v.avisarTransferencia(db, orgId, convId, destino, transfer?.motivo))
+    .catch((e) => console.warn("aviso de transferência", (e as Error)?.message));
 }
 
 async function saveState(db: DB, convId: string, automationId: string, nodeId: string) {

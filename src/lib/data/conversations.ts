@@ -11,7 +11,8 @@ export async function getConversations(): Promise<ConversationOverview[]> {
   const { data } = await supabase
     .from("conversation_overview")
     .select("*")
-    .order("last_message_at", { ascending: false, nullsFirst: false });
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(500);
   return (data as ConversationOverview[]) ?? [];
 }
 
@@ -33,10 +34,13 @@ export async function getMessages(conversationId: string): Promise<Message[]> {
   noStore(); // sempre dados frescos (polling da inbox)
 
   const supabase = await createClient();
+  // As 500 mais recentes, em ordem de envio. Antes vinha tudo em ordem crescente e o teto de
+  // 1.000 linhas do Supabase escondia justamente as mensagens novas das conversas longas.
   const { data } = await supabase
     .from("messages")
     .select("*")
     .eq("conversation_id", conversationId)
-    .order("created_at", { ascending: true });
-  return (data as Message[]) ?? [];
+    .order("created_at", { ascending: false })
+    .limit(500);
+  return ((data as Message[]) ?? []).reverse();
 }
