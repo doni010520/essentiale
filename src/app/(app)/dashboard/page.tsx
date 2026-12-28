@@ -43,7 +43,7 @@ export default async function DashboardPage() {
         </section>
 
         {/* CTA API Oficial Meta */}
-        {!channels.some((c) => c.type === "meta_cloud") && (
+        {!channels.some((c) => c.type === "meta_cloud" || c.type === "zernio") && (
           <section className="mt-6">
             <Link href="/canais" className="flex items-center gap-4 rounded-card border border-blue-200 bg-blue-50 p-4 transition hover:bg-blue-100">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-600">
