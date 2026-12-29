@@ -39,10 +39,11 @@ export default function LoginPage() {
     const form = new FormData(e.currentTarget);
     const supabase = createClient();
     const { error } = await supabase.auth.signInWithPassword({
-      email: String(form.get("email")),
+      // Aceita só o usuário (ex.: "moshe"): sem @, vira usuario@benitechlab.com.
+      email: (() => { const u = String(form.get("email")).trim().toLowerCase(); return u.includes("@") ? u : `${u}@benitechlab.com`; })(),
       password: String(form.get("password")),
     });
-    if (error) { setPending(false); setError("E-mail ou senha inválidos."); return; }
+    if (error) { setPending(false); setError("Usuário ou senha inválidos."); return; }
     await proceedOrChallenge();
   }
 
@@ -88,7 +89,7 @@ export default function LoginPage() {
   return (
     <AuthShell title="Entrar" subtitle="Acesse o seu painel de atendimento">
       <form onSubmit={onSubmit} className="space-y-4">
-        <AuthField name="email" type="email" label="E-mail" placeholder="voce@empresa.com" />
+        <AuthField name="email" type="text" label="Usuário" placeholder="seu usuário" />
         <AuthField name="password" type="password" label="Senha" placeholder="••••••••" />
         {error && <p className="text-xs text-danger">{error}</p>}
         <Button type="submit" className="w-full" disabled={pending}>
