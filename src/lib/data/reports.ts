@@ -321,7 +321,7 @@ export async function getKpiReport(periodDays: PeriodDays = 30): Promise<KpiRepo
     let atual: At | null = null;
     for (const m of lista) {
       const t = new Date(m.created_at).getTime();
-      if (t >= inicio) conversasAtivas.add(convId);
+      if (t >= inicio && m.direction === "in") conversasAtivas.add(convId);
       if (m.direction === "in") {
         if (t >= inicio) msgsCliente++;
         if (t >= inicio && (!anterior || t - anterior >= PAUSA_MS)) {
